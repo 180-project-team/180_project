@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import asdict, is_dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
+
+
+TEXT_FILE_SUFFIXES = {
+    ".py",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".jsonl",
+    ".md",
+    ".txt",
+}
+
+SKIPPED_DIRECTORIES = {
+    "__pycache__",
+    ".git",
+    ".venv",
+    "venv",
+}
+
+COPY_IGNORE_PATTERNS = (
+    "__pycache__",
+    ".git",
+    ".venv",
+    "venv",
+    "*.pyc",
+    "*.pyo",
+)
+
+
+def _contains_runtime_data(directory: Path, inside_example: bool = False) -> bool:
+    entries = list(directory.iterdir())
+    if not entries:
+        return not inside_example
+
+    for entry in entries:
+        entry_inside_example = inside_example or entry.name == "example"
+        if entry.is_dir():
+            if _contains_runtime_data(entry, entry_inside_example):
+                return True
+        elif not entry_inside_example:
+            return True
+
+    return False
+
+
+def prepare_outputs(output_dir: str | Path) -> Path:
+    path = Path(output_dir)
+    if path.exists():
+        if not path.is_dir():
+            raise NotADirectoryError(path)
+        if any(path.iterdir()) and _contains_runtime_data(path):
+            raise FileExistsError(
+                f"Папка outputs уже содержит результаты прошлого запуска: {path}"
+            )
+    else:
+        path.mkdir(parents=True)
+    return path.resolve()
+
+
+def check_source_agent(agent_path: str | Path) -> Path:
+    path = Path(agent_path)
+    if not path.is_dir():
+        raise FileNotFoundError(f"Папка агента не найдена: {path}")
+    if not any(path.iterdir()):
+        raise ValueError(f"Папка агента пустая: {path}")
+    return path.resolve()
+
+
+def check_final_agent_dir(final_agent_dir: str | Path) -> Path:
+    path = Path(final_agent_dir)
+    if path.exists():
+        raise FileExistsError(f"Папка для финального агента уже существует: {path}")
+    return path.resolve()
+
+
+def copy_agent(source: str | Path, destination: str | Path) -> Path:
+    source_path = check_source_agent(source)
+    destination_path = Path(destination)
+    if destination_path.exists():
+        raise FileExistsError(destination_path)
+
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copytree(
+            source_path,
+            destination_path,
+            ignore=shutil.ignore_patterns(*COPY_IGNORE_PATTERNS),
+        )
+    except Exception:
+        if destination_path.exists():
+            shutil.rmtree(destination_path, ignore_errors=True)
+        raise
+
+    return destination_path.resolve()
+
+
+def check_candidate_agent(agent_path: str | Path) -> Path:
+    path = Path(agent_path)
+    if not path.is_dir() or not any(path.iterdir()):
+        raise ValueError(f"Новая версия агента не создана или папка пустая: {path}")
+    return path.resolve()
+
+
+def _visible_entries(directory: Path) -> list[Path]:
+    return sorted(
+        (
+            entry
+            for entry in directory.iterdir()
+            if entry.name not in SKIPPED_DIRECTORIES
+        ),
+        key=lambda entry: (not entry.is_dir(), entry.name.lower()),
+    )
+
+
+def _build_tree(root: Path) -> str:
+    lines = [root.name + "/"]
+
+    def walk(directory: Path, prefix: str) -> None:
+        entries = _visible_entries(directory)
+        for entry in entries:
+            suffix = "/" if entry.is_dir() else ""
+            lines.append(f"{prefix}|-- {entry.name}{suffix}")
+            if entry.is_dir():
+                walk(entry, prefix + "|   ")
+
+    walk(root, "")
+    return "\n".join(lines)
+
+
+def build_agent_code(agent_path: str | Path) -> str:
+    root = check_source_agent(agent_path)
+    parts = ["Структура проекта:", "", _build_tree(root)]
+
+    files = sorted(
+        (
+            path
+            for path in root.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in TEXT_FILE_SUFFIXES
+            and not any(
+                part in SKIPPED_DIRECTORIES
+                for part in path.relative_to(root).parts
+            )
+        ),
+        key=lambda path: path.relative_to(root).as_posix(),
+    )
+
+    for path in files:
+        relative_path = path.relative_to(root).as_posix()
+        content = path.read_text(encoding="utf-8", errors="replace")
+        parts.extend(["", "", f"===== FILE: {relative_path} =====", "", content])
+
+    return "\n".join(parts)
+
+
+def apply_patch(agent_path: str | Path, patch_path: str | Path) -> None:
+    root = check_candidate_agent(agent_path)
+    patch = Path(patch_path).resolve()
+    if not patch.is_file():
+        raise FileNotFoundError(patch)
+
+    check = subprocess.run(
+        ["git", "apply", "--check", str(patch)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if check.returncode != 0:
+        message = check.stderr.strip() or check.stdout.strip()
+        raise RuntimeError(f"Файл .patch не прошел проверку: {message}")
+
+    result = subprocess.run(
+        ["git", "apply", str(patch)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"Не удалось применить файл .patch: {message}")
+
+
+def _relative_path(path: Path, project_root: Path) -> str:
+    return os.path.relpath(path.resolve(), project_root.resolve())
+
+
+def _json_value(value: Any, project_root: Path) -> Any:
+    if is_dataclass(value):
+        return _json_value(asdict(value), project_root)
+    if isinstance(value, Path):
+        return _relative_path(value, project_root)
+    if isinstance(value, dict):
+        return {key: _json_value(item, project_root) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_value(item, project_root) for item in value]
+    if isinstance(value, tuple):
+        return [_json_value(item, project_root) for item in value]
+    return value
+
+
+def write_experiment_state(
+    state: Any,
+    path: str | Path,
+    project_root: str | Path,
+) -> None:
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    payload = _json_value(state, Path(project_root))
+
+    with NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=destination.parent,
+        delete=False,
+    ) as temporary:
+        json.dump(payload, temporary, ensure_ascii=False, indent=2, allow_nan=False)
+        temporary.write("\n")
+        temporary_path = Path(temporary.name)
+
+    temporary_path.replace(destination)

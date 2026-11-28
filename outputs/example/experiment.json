@@ -1,0 +1,84 @@
+{
+  "config": {
+    "agent_path": "agents/skim-search-agent",
+    "evaluation_dataset_path": "data/evaluation_dataset.jsonl",
+    "final_agent_dir": "optimized_agent",
+    "optimizer_type": "prompt",
+    "stopping_mode": "auto",
+    "target_metric": "fact_recall",
+    "max_iterations": null,
+    "improvement_threshold": 0.02
+  },
+  "status": "completed",
+  "current_stage": "completed",
+  "current_accepted_agent_path": "outputs/iteration_001/agent",
+  "current_target_metric_value": 0.77,
+  "current_runner_results_path": "outputs/iteration_001/runner/results.jsonl",
+  "current_evaluation_results_path": "outputs/iteration_001/evaluator/results.jsonl",
+  "current_evaluation_summary_path": "outputs/iteration_001/evaluator/summary.json",
+  "iteration": 3,
+  "failed_attempts": 2,
+  "baseline": {
+    "agent_path": "outputs/baseline/agent",
+    "runner_results_path": "outputs/baseline/runner/results.jsonl",
+    "evaluation_results_path": "outputs/baseline/evaluator/results.jsonl",
+    "evaluation_summary_path": "outputs/baseline/evaluator/summary.json",
+    "target_metric_value": 0.72
+  },
+  "iterations": [
+    {
+      "iteration": 1,
+      "parent_agent_path": "outputs/baseline/agent",
+      "status": "completed",
+      "diagnostics_results_path": "outputs/iteration_001/diagnostics/diagnoses.jsonl",
+      "diagnostics_summary_path": "outputs/iteration_001/diagnostics/summary.json",
+      "optimizer_result_path": "outputs/iteration_001/optimizer/patch.json",
+      "patch_path": "outputs/iteration_001/optimizer/changes.patch",
+      "agent_path": "outputs/iteration_001/agent",
+      "runner_results_path": "outputs/iteration_001/runner/results.jsonl",
+      "evaluation_results_path": "outputs/iteration_001/evaluator/results.jsonl",
+      "evaluation_summary_path": "outputs/iteration_001/evaluator/summary.json",
+      "target_metric_value": 0.77,
+      "improvement": 0.05,
+      "accepted": true
+    },
+    {
+      "iteration": 2,
+      "parent_agent_path": "outputs/iteration_001/agent",
+      "status": "completed",
+      "diagnostics_results_path": "outputs/iteration_002/diagnostics/diagnoses.jsonl",
+      "diagnostics_summary_path": "outputs/iteration_002/diagnostics/summary.json",
+      "optimizer_result_path": "outputs/iteration_002/optimizer/patch.json",
+      "patch_path": "outputs/iteration_002/optimizer/changes.patch",
+      "agent_path": "outputs/iteration_002/agent",
+      "runner_results_path": "outputs/iteration_002/runner/results.jsonl",
+      "evaluation_results_path": "outputs/iteration_002/evaluator/results.jsonl",
+      "evaluation_summary_path": "outputs/iteration_002/evaluator/summary.json",
+      "target_metric_value": 0.78,
+      "improvement": 0.01,
+      "accepted": false
+    },
+    {
+      "iteration": 3,
+      "parent_agent_path": "outputs/iteration_001/agent",
+      "status": "completed",
+      "diagnostics_results_path": "outputs/iteration_003/diagnostics/diagnoses.jsonl",
+      "diagnostics_summary_path": "outputs/iteration_003/diagnostics/summary.json",
+      "optimizer_result_path": "outputs/iteration_003/optimizer/patch.json",
+      "patch_path": "outputs/iteration_003/optimizer/changes.patch",
+      "agent_path": "outputs/iteration_003/agent",
+      "runner_results_path": "outputs/iteration_003/runner/results.jsonl",
+      "evaluation_results_path": "outputs/iteration_003/evaluator/results.jsonl",
+      "evaluation_summary_path": "outputs/iteration_003/evaluator/summary.json",
+      "target_metric_value": 0.76,
+      "improvement": -0.01,
+      "accepted": false
+    }
+  ],
+  "final": {
+    "final_agent_dir": "optimized_agent",
+    "target_metric_value": 0.77
+  },
+  "stop_reason": "improvement_threshold",
+  "error": null
+}

@@ -1,0 +1,10 @@
+{
+  "agent_path": "agents/skim-search-agent",
+  "evaluation_dataset_path": "data/evaluation_dataset.jsonl",
+  "final_agent_dir": "optimized_agent",
+  "optimizer_type": "prompt",
+  "stopping_mode": "auto",
+  "target_metric": "fact_recall",
+  "max_iterations": null,
+  "improvement_threshold": 0.02
+}
