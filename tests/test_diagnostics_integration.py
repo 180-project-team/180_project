@@ -54,6 +54,63 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.run_dir = self.enterContext(TemporaryDirectory())
 
+    def test_evaluator_requires_one_runner_result_per_selected_question(self):
+        from app.evaluator import Evaluator
+
+        root = Path(self.run_dir)
+        runner_path = root / "runner.jsonl"
+        question = {"id": "q1", "question": "Who directed the film?"}
+        failed = {**question, "status": "error", "answer": None, "error": "timeout"}
+        runner_path.write_text(json.dumps(failed) + "\n", encoding="utf-8")
+        dataset = [
+            {**question, "reference_answer": "Alice directed the film."},
+            {"id": "q2", "question": "Where did Alice study?", "reference_answer": "Alice studied in Toronto."},
+        ]
+        evaluator = Evaluator(LLMService(model="offline-integration-test"))
+        with self.assertRaisesRegex(ValueError, "q2"):
+            evaluator.evaluate(evaluation_dataset=dataset, run_results_path=runner_path, output_dir=root)
+        self.assertFalse((root / "summary.json").exists())
+
+        evaluator.evaluate(evaluation_dataset=dataset[:1], run_results_path=runner_path, output_dir=root)
+        row, = _read_jsonl(root / "results.jsonl")
+        self.assertEqual(row["status"], "error")
+        self.assertIsNone(row["fact_recall"])
+
+    def test_blank_reference_answer_is_rejected_even_when_facts_exist(self):
+        from app.evaluator.evaluator import _index_evaluation_dataset
+
+        item = {"id": "q1", "question": "Who directed it?", "reference_answer": " ", "reference_facts": _FACTS}
+        with self.assertRaisesRegex(ValueError, "reference_answer"):
+            _index_evaluation_dataset([item])
+
+    def test_only_reference_based_metrics_receive_the_expanded_answer(self):
+        from app.evaluator import Evaluator
+
+        root = Path(self.run_dir)
+        runner_path = root / "runner.jsonl"
+        question = {"id": "q1", "question": "Who directed each film?"}
+        reference = " ".join(_FACTS)
+        dataset = [{**question, "reference_answer": reference, "reference_facts": ["Obsolete fact."]}]
+        result = {
+            **question, "status": "ok", "answer": _FACTS[0],
+            "trajectory": [{"action": "fetch_s", "observation": reference}],
+        }
+        runner_path.write_text(json.dumps(result) + "\n", encoding="utf-8")
+        evaluator = Evaluator(LLMService(model="offline-integration-test"))
+        scores = {}
+        for name in ("fact_recall", "fact_precision", "retrieval_fact_recall", "faithfulness"):
+            metric = getattr(evaluator._metrics, name)
+            scores[name] = self.enterContext(patch.object(metric, "score", return_value=0.5))
+        evaluator.evaluate(evaluation_dataset=dataset, run_results_path=runner_path, output_dir=root)
+        for name in ("fact_recall", "fact_precision"):
+            scores[name].assert_called_once_with(response=_FACTS[0], reference=reference)
+        scores["retrieval_fact_recall"].assert_called_once_with(
+            user_input=question["question"], retrieved_contexts=[reference], reference=reference,
+        )
+        scores["faithfulness"].assert_called_once_with(
+            user_input=question["question"], response=_FACTS[0], retrieved_contexts=[reference],
+        )
+
     def test_example_runs_all_scenarios_through_existing_runner(self):
         rows, batch = run_example(run_dir=self.run_dir)
         self.assertEqual(batch.summary.run_id, "demo-run")
@@ -129,7 +186,7 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
         ids = ["good", "retried", "agent_error", "incomplete", "unscored", "metric_error"]
         answer = " ".join(_FACTS)
         questions = [{"id": case_id, "question": f"Who directed each film in case {case_id}?"} for case_id in ids]
-        dataset = [{**row, "reference_answer": answer, "reference_facts": _FACTS} for row in questions]
+        dataset = [{**row, "reference_answer": answer} for row in questions]
         search = {"action": "bm25_search", "args": {"query": "film directors"}, "observation": "Film records found."}
         visit = {"action": "visit", "observation": answer}
         retry_trace = [{**search, "observation": "ERROR: Synthetic search timeout"}, search, visit]

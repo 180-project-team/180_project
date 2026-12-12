@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
 from typing import Any
 
 from ragas.metrics.collections import ContextRecall
@@ -17,14 +16,6 @@ METRIC_NAMES = (
     "retrieval_fact_recall",
     "faithfulness",
 )
-
-
-def reference_facts_to_text(reference_facts: Sequence[str]) -> str:
-    return "\n".join(
-        f"{number}. {fact.strip()}"
-        for number, fact in enumerate(reference_facts, start=1)
-        if isinstance(fact, str) and fact.strip()
-    )
 
 
 def _metric_value(result: Any) -> float | None:
@@ -48,25 +39,24 @@ class RagasMetrics:
         *,
         question: str,
         answer: str,
-        reference_facts: Sequence[str],
+        reference_answer: str,
         contexts: list[str],
     ) -> dict[str, float | None]:
         values = {name: None for name in METRIC_NAMES}
-        reference = reference_facts_to_text(reference_facts)
 
         calculations = (
             (
                 "fact_recall",
                 lambda: self.fact_recall.score(
                     response=answer,
-                    reference=reference,
+                    reference=reference_answer,
                 ),
             ),
             (
                 "fact_precision",
                 lambda: self.fact_precision.score(
                     response=answer,
-                    reference=reference,
+                    reference=reference_answer,
                 ),
             ),
             (
@@ -74,7 +64,7 @@ class RagasMetrics:
                 lambda: self.retrieval_fact_recall.score(
                     user_input=question,
                     retrieved_contexts=contexts,
-                    reference=reference,
+                    reference=reference_answer,
                 ),
             ),
             (

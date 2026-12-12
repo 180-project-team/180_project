@@ -262,8 +262,8 @@ optimizer_artifacts
 
 ```text
 Вход оценщика
-question / case_id
-reference_facts (+ reference_answer при необходимости)
+id / question
+reference_answer (развёрнутый эталон)
 final_answer
 tool_outputs / retrieved_context
 sources / citations, если они есть

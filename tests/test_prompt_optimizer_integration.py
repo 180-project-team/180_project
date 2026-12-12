@@ -21,7 +21,7 @@ class TeamPipelineIntegrationTests(unittest.TestCase):
         answer = " ".join(facts)
         questions = [{"id": name, "question": f"Who directed both films in {name}?"}
                      for name in ("mixed", "metric_missing")]
-        dataset = [{**row, "reference_answer": answer, "reference_facts": facts} for row in questions]
+        dataset = [{**row, "reference_answer": answer} for row in questions]
 
         class Agent:
             def ask(self, question):
@@ -61,6 +61,7 @@ class TeamPipelineIntegrationTests(unittest.TestCase):
                     evaluation_dataset=dataset, run_results_path=runner_path, output_dir=evaluator_dir,
                 )
                 self.assertEqual(metric_class.return_value.calculate.call_count, 2)
+                self.assertEqual(metric_class.return_value.calculate.call_args.kwargs["reference_answer"], answer)
 
             evaluation_path = evaluator_dir / "results.jsonl"
             batch = diagnose_run(

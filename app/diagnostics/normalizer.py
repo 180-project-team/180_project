@@ -7,8 +7,8 @@ from typing import Any, Mapping
 from .models import EvidenceRef, TraceEvent, TraceEventType
 
 
-_SEARCH_ACTIONS = {"bm25_search", "bm25q_search", "dense_search", "hybrid_search", "reranked_search"}
-_VISIT_ACTIONS = {"visit", "visit_q", "visit_d", "visit_h", "visit_r"}
+_SEARCH_ACTIONS = {"bm25_search", "bm25q_search", "dense_search", "hybrid_search", "reranked_search", "search_s"}
+_VISIT_ACTIONS = {"visit", "visit_q", "visit_d", "visit_h", "visit_r", "fetch_s"}
 _MODEL_ACTIONS = {"answer", "submit", "fix", "fix_rejected", "stop", "budget", "none"}
 
 

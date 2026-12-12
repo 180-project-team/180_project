@@ -54,27 +54,11 @@ def _index_evaluation_dataset(
         if not isinstance(reference_answer, str) or not reference_answer.strip():
             raise ValueError(f"У вопроса {item_id} нет непустого reference_answer")
 
-        reference_facts = item.get("reference_facts")
-        if (
-            not isinstance(reference_facts, Sequence)
-            or isinstance(reference_facts, (str, bytes, bytearray))
-            or not reference_facts
-        ):
-            raise ValueError(
-                f"У вопроса {item_id} reference_facts должен быть непустым списком"
-            )
-
-        if not all(isinstance(fact, str) and fact.strip() for fact in reference_facts):
-            raise ValueError(
-                f"У вопроса {item_id} в reference_facts есть пустой или некорректный факт"
-            )
-
         indexed[item_id] = {
             **dict(item),
             "id": item_id,
             "question": question.strip(),
             "reference_answer": reference_answer.strip(),
-            "reference_facts": [fact.strip() for fact in reference_facts],
         }
 
     return indexed
@@ -164,7 +148,7 @@ class Evaluator:
                 metric_values = self._metrics.calculate(
                     question=question,
                     answer=answer,
-                    reference_facts=annotation["reference_facts"],
+                    reference_answer=annotation["reference_answer"],
                     contexts=contexts,
                 )
 
@@ -180,6 +164,12 @@ class Evaluator:
                     ),
                     "failed_tool_calls_count": count_failed_tool_calls(trajectory),
                 }
+            )
+
+        missing_ids = dataset_by_id.keys() - seen_ids
+        if missing_ids:
+            raise ValueError(
+                f"В результатах Runner отсутствуют id: {', '.join(sorted(missing_ids))}"
             )
 
         write_evaluation_report(output_path, evaluation_rows)
