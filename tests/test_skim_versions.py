@@ -95,7 +95,7 @@ class SkimVersionTests(unittest.TestCase):
         self.assertNotIn(FULL_ANSWER_RULE, (self.source / SKIM_PROMPT).read_text(encoding="utf-8"))
 
     def test_config_preserves_the_virtual_environment_interpreter(self):
-        python = self.root / "python"
+        python = self.root.resolve() / "python"
         python.symlink_to(sys.executable)
         config = json.loads((Path(__file__).parents[1] / "data/optimization_config_example.json").read_text())
         config["skim_python"] = "python"
