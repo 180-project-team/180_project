@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
+import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
@@ -29,9 +32,11 @@ from app.orchestrator.storage import (
     check_source_agent,
     copy_agent,
     prepare_outputs,
+    prepare_skim_prompt,
     write_experiment_state,
 )
 from app.prompt_optimizer import PromptOptimizer
+from app.runner import AgentRunner, SkimSearchAdapter
 
 
 logger = logging.getLogger(__name__)
@@ -46,11 +51,17 @@ class Orchestrator:
         config: ExperimentConfig,
         llm_service: LLMService,
         project_root: str | Path,
+        work_dir: str | Path | None = None,
     ) -> None:
-        self.config = config
         self.llm_service = llm_service
         self.project_root = Path(project_root).resolve()
         self.outputs_dir = self.project_root / "outputs"
+        if work_dir is not None:
+            self.outputs_dir = (self.project_root / work_dir).resolve()
+            config = replace(config, final_agent_dir=self.outputs_dir / "final_agent")
+        self.config = config
+        self.corpus_path = self.outputs_dir / "inputs" / "corpus.jsonl"
+        self.index_dir = config.index_dir or self.outputs_dir / "skim_indexes"
         self.experiment_path = self.outputs_dir / "experiment.json"
         self.state = ExperimentState(config=config)
         self._evaluation_dataset: list[dict[str, Any]] = []
@@ -106,15 +117,34 @@ class Orchestrator:
 
         if not self.config.evaluation_dataset_path.is_file():
             raise FileNotFoundError(self.config.evaluation_dataset_path)
+        if self.config.corpus_path is None:
+            raise ValueError("Для запуска Skim укажите corpus_path в конфигурации")
+        if not self.config.corpus_path.is_file():
+            raise FileNotFoundError(self.config.corpus_path)
+        if self.outputs_dir.is_relative_to(source_agent):
+            raise ValueError("Рабочая папка эксперимента должна находиться вне папки агента")
 
         prepare_outputs(self.outputs_dir)
         self._outputs_prepared = True
         self._evaluation_dataset = self._load_evaluation_dataset(
             self.config.evaluation_dataset_path
         )
+        if self.config.sample_size is not None:
+            if self.config.sample_size > len(self._evaluation_dataset):
+                raise ValueError("sample_size превышает количество вопросов")
+            self._evaluation_dataset = self._evaluation_dataset[:self.config.sample_size]
+
+        # Both inputs belong to the experiment, independent of the version being run.
+        self.corpus_path.parent.mkdir(parents=True)
+        shutil.copyfile(self.config.corpus_path, self.corpus_path)
+        snapshot = self.corpus_path.parent / "evaluation_dataset.jsonl"
+        with snapshot.open("w", encoding="utf-8") as file:
+            for row in self._evaluation_dataset:
+                file.write(json.dumps(row, ensure_ascii=False) + "\n")
 
         baseline_dir = self.outputs_dir / "baseline"
         baseline_agent_path = copy_agent(source_agent, baseline_dir / "agent")
+        prepare_skim_prompt(baseline_agent_path)
         (baseline_dir / "runner").mkdir(parents=True, exist_ok=True)
         (baseline_dir / "evaluator").mkdir(parents=True, exist_ok=True)
 
@@ -267,12 +297,24 @@ class Orchestrator:
             for row in self._evaluation_dataset
         ]
 
-        # TODO: модуль запуска агента должен запускать конкретную версию SkimSearchAgent из пути, который передает оркестратор.
-        # TODO: нужно решить, как хранить и передавать корпус документов для SkimSearchAgent и кто отвечает за его индексацию.
-        _ = agent_path, questions, results_path
-        raise NotImplementedError(
-            "Запуск SkimSearchAgent из конкретной папки еще не подключен"
-        )
+        def make_adapter(_: Path) -> SkimSearchAdapter:
+            return SkimSearchAdapter(
+                self.corpus_path,
+                agent_path=agent_path,
+                index_dir=self.index_dir,
+                python=self.config.skim_python or sys.executable,
+                model=self.llm_service.model,
+                api_base=self.llm_service.base_url,
+                api_key=self.llm_service.api_key,
+                max_steps=self.config.max_steps,
+                question_timeout=self.config.question_timeout,
+            )
+
+        runner = AgentRunner(make_adapter)
+        # The runner publishes the JSONL file when its iterator is exhausted.
+        for _ in runner.run(questions, output_dir, results_path=results_path):
+            pass
+        return results_path
 
     def _evaluate(
         self,

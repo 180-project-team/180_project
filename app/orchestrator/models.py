@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,24 @@ class ExperimentConfig:
     target_metric: str
     max_iterations: int | None = None
     improvement_threshold: float | None = None
+    corpus_path: Path | None = None
+    index_dir: Path | None = None
+    skim_python: Path | None = None
+    max_steps: int = 50
+    question_timeout: float = 300.0
+    sample_size: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.sample_size is not None and (type(self.sample_size) is not int or self.sample_size < 1):
+            raise ValueError("sample_size должен быть положительным целым числом")
+        if type(self.max_steps) is not int or self.max_steps < 1:
+            raise ValueError("max_steps должен быть положительным целым числом")
+        if (
+            type(self.question_timeout) not in (int, float)
+            or not math.isfinite(self.question_timeout)
+            or self.question_timeout <= 0
+        ):
+            raise ValueError("question_timeout должен быть положительным числом")
 
     @classmethod
     def from_json(
@@ -38,10 +57,13 @@ class ExperimentConfig:
             return value.strip()
 
         def resolve_path(value: str) -> Path:
-            path_value = Path(value).expanduser()
-            if not path_value.is_absolute():
-                path_value = root / path_value
-            return path_value.resolve()
+            return (root / Path(value).expanduser()).resolve()
+
+        def optional_path(name: str) -> Path | None:
+            if data.get(name) is None:
+                return None
+            # Keep virtualenv interpreter symlinks intact.
+            return root / Path(required_text(name)).expanduser()
 
         stopping_mode = required_text("stopping_mode")
         max_iterations = data.get("max_iterations")
@@ -73,6 +95,12 @@ class ExperimentConfig:
             target_metric=required_text("target_metric"),
             max_iterations=max_iterations,
             improvement_threshold=improvement_threshold,
+            corpus_path=optional_path("corpus_path"),
+            index_dir=optional_path("index_dir"),
+            skim_python=optional_path("skim_python"),
+            max_steps=data.get("max_steps", 50),
+            question_timeout=data.get("question_timeout", 300.0),
+            sample_size=data.get("sample_size"),
         )
 
 

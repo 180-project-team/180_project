@@ -47,7 +47,7 @@ class SubprocessJSONLAdapter:
         self.process: subprocess.Popen[str] | None = None
         self._log = None
         self._stderr: TextIO | None = None
-        self._messages: queue.Queue[str | None] = queue.Queue()
+        self._messages: queue.Queue[str | None]
         self._reader: threading.Thread | None = None
         self._next_id = 0
         self._broken = False
@@ -61,6 +61,8 @@ class SubprocessJSONLAdapter:
     def start(self) -> None:
         if self.process is not None:
             raise RuntimeError("Adapter already started")
+        self._broken = False
+        self._messages = queue.Queue()
         self._log = self._stderr or tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
         extra: dict[str, Any] = {}
         if os.name == "posix":
@@ -80,7 +82,9 @@ class SubprocessJSONLAdapter:
                 bufsize=1,
                 **extra,
             )
-            self._reader = threading.Thread(target=self._read_output, args=(self.process.stdout,), daemon=True)
+            self._reader = threading.Thread(
+                target=self._read_output, args=(self.process.stdout, self._messages), daemon=True,
+            )
             self._reader.start()
             ready = self._read_json(self.startup_timeout)
             if ready.get("ready") is not True:
@@ -89,12 +93,13 @@ class SubprocessJSONLAdapter:
             self.stop()
             raise
 
-    def _read_output(self, output: Any) -> None:
+    @staticmethod
+    def _read_output(output: TextIO, messages: queue.Queue[str | None]) -> None:
         try:
             for line in output:
-                self._messages.put(line)
+                messages.put(line)
         finally:
-            self._messages.put(None)
+            messages.put(None)
 
     def _log_tail(self) -> str:
         if self._log is None:

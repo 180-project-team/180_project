@@ -23,4 +23,5 @@ venv/
 # Runner output
 output/
 runs/
+/data/2wiki/
 .DS_Store

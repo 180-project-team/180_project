@@ -9,6 +9,12 @@ from app.diagnostics import (
 
 
 class SkimTrajectoryTests(unittest.TestCase):
+    def test_skim_keyword_policy_uses_the_search_alias(self):
+        step = {"action": "search", "args": {"query": "film"}, "observation": "Film listing"}
+        call, result = normalize_trace({"trajectory": [step]})
+        self.assertEqual(call.search_query, "film")
+        self.assertEqual(result.search_query, "film")
+
     def test_sieve_search_query_is_retained_and_fetch_is_a_read(self):
         query = "Barricade[title] AND 2012"
         case = {"trajectory": [

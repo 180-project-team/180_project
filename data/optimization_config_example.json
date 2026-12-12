@@ -1,6 +1,11 @@
 {
-  "agent_path": "agents/skim-search-agent",
-  "evaluation_dataset_path": "data/evaluation_dataset.jsonl",
+  "agent_path": "../skim-search-agent",
+  "skim_python": "../skim-search-agent/.venv/bin/python",
+  "corpus_path": "data/2wiki/selected_documents.jsonl",
+  "evaluation_dataset_path": "data/2wiki/selected_questions_expanded.jsonl",
+  "sample_size": 4,
+  "max_steps": 12,
+  "question_timeout": 300,
   "final_agent_dir": "optimized_agent",
   "optimizer_type": "prompt",
   "stopping_mode": "auto",

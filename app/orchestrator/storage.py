@@ -37,6 +37,28 @@ COPY_IGNORE_PATTERNS = (
     "*.pyo",
 )
 
+SKIM_PROMPT = Path("agent_search/tasks/research/prompt.md")
+FULL_ANSWER_RULE = (
+    "Inside the tags, give a concise answer in English with the final answer and "
+    "all necessary intermediate facts supported by the retrieved documents. "
+    "Name the entities and make their relationships explicit."
+)
+
+
+def prepare_skim_prompt(baseline: Path) -> None:
+    """Set the shared answer format once, on the experiment's baseline copy."""
+    path = baseline / SKIM_PROMPT
+    prompt = path.read_text(encoding="utf-8")
+    short_rule = (
+        "Put only the short answer span inside the tags (the entity, number or date), "
+        "not a sentence and not an explanation."
+    )
+    if FULL_ANSWER_RULE in prompt:
+        return
+    if prompt.count(short_rule) != 1:
+        raise ValueError(f"Проверьте инструкцию ответа в {path} для SkimSearchAgent 0.3.0")
+    path.write_text(prompt.replace(short_rule, FULL_ANSWER_RULE), encoding="utf-8")
+
 
 def _contains_runtime_data(directory: Path, inside_example: bool = False) -> bool:
     entries = list(directory.iterdir())
@@ -194,7 +216,7 @@ def apply_patch(agent_path: str | Path, patch_path: str | Path) -> None:
 
 
 def _relative_path(path: Path, project_root: Path) -> str:
-    return os.path.relpath(path.resolve(), project_root.resolve())
+    return os.path.relpath(path.absolute(), project_root.resolve())
 
 
 def _json_value(value: Any, project_root: Path) -> Any:

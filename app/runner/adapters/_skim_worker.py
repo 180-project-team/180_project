@@ -24,6 +24,8 @@ def _load_corpus(path: Path) -> list[dict[str, Any]]:
                 raise ValueError(f"Expected a document object on line {line_number} of {path}")
             if document.get("docid") is not None:
                 document.setdefault("doc_id", str(document["docid"]))
+            # Selection labels such as gold_support are private to data preparation.
+            document.pop("source_roles", None)
             documents.append(document)
     return documents
 
@@ -33,12 +35,23 @@ def _serve(args: argparse.Namespace, protocol: TextIO) -> int:
         print(json.dumps(message, ensure_ascii=False), file=protocol, flush=True)
 
     try:
-        from agent_search import as_units, build_agent
+        package = None
+        if args.agent_path is not None:
+            root = args.agent_path.resolve()
+            package = root / "agent_search" / "__init__.py"
+            if not package.is_file():
+                raise FileNotFoundError(f"Skim package not found: {package}")
+            sys.path.insert(0, str(root))
 
-        units = as_units(_load_corpus(args.corpus))
+        import agent_search
+
+        if package is not None and Path(agent_search.__file__).resolve() != package:
+            raise ImportError(f"Expected {package}, loaded {agent_search.__file__}")
+
+        units = agent_search.as_units(_load_corpus(args.corpus))
         if not units:
             raise ValueError(f"No indexable documents in {args.corpus}")
-        agent = build_agent(
+        agent = agent_search.build_agent(
             args.strategy,
             model=args.model,
             backend="api",
@@ -46,6 +59,7 @@ def _serve(args: argparse.Namespace, protocol: TextIO) -> int:
             max_steps=args.max_steps,
             index_root=args.index_dir,
         )
+        # Skim derives the persistent index key from the content of these units.
         agent.index(units)
     except Exception as exc:
         send({"ready": False, "error": f"{type(exc).__name__}: {exc}"})
@@ -72,6 +86,7 @@ def _serve(args: argparse.Namespace, protocol: TextIO) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agent-path", type=Path)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--index-dir", required=True)
     parser.add_argument("--strategy", required=True)

@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--agent-command", help="Command for JSONL subprocess agent, without shell expansion")
     agent.add_argument("--skim-corpus", type=Path, help="SkimSearchAgent document corpus in JSONL format")
     parser.add_argument("--agent-cwd", type=Path)
+    parser.add_argument("--skim-agent-path", type=Path, help="Checkout containing the selected agent_search package")
+    parser.add_argument("--skim-index-dir", type=Path, help="Shared index directory for all versions")
     parser.add_argument("--skim-python", default=sys.executable, help="Python executable with SkimSearchAgent installed")
     parser.add_argument("--skim-strategy", default="sieve_bm25")
     parser.add_argument("--skim-model", help="Model ID for SkimSearchAgent (optional for smoke tests)")
@@ -54,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         ):
             raise ValueError("--results-path must differ from the input files")
         rows = load_questions(args.questions, limit=args.limit) if args.questions else load_hf_questions(args.dataset, args.split, limit=args.limit)
+        if args.adapter == "skim":
+            rows = [{"id": row.get("id"), "question": row["question"]} for row in rows]
 
         def adapter_factory(run_dir: Path) -> SubprocessJSONLAdapter:
             timeouts = {
@@ -64,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.adapter == "skim":
                 return SkimSearchAdapter(
                     corpus_path=args.skim_corpus,
-                    index_dir=run_dir / "skim_indexes",
+                    agent_path=args.skim_agent_path,
+                    index_dir=args.skim_index_dir or run_dir / "skim_indexes",
                     python=args.skim_python,
                     strategy=args.skim_strategy,
                     model=args.skim_model,

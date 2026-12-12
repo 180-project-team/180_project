@@ -55,6 +55,7 @@ uv pip install --python ../skim-search-agent/.venv/bin/python -e '../skim-search
 
 ```shell
 uv run --locked python -m app --adapter skim \
+  --skim-agent-path ../skim-search-agent --skim-index-dir runs/skim_indexes \
   --skim-python ../skim-search-agent/.venv/bin/python \
   --skim-corpus corpus.jsonl --skim-model qwen3:4b \
   --skim-api-base http://127.0.0.1:11434/v1 \
@@ -63,13 +64,26 @@ uv run --locked python -m app --adapter skim \
 ```
 
 По умолчанию адаптер использует стратегию `sieve_bm25` и готовит индекс в
-`<run-dir>/skim_indexes` один раз на пакет. Для проверки запуска можно опустить
-`--skim-model`, чтобы использовать тестовую политику SkimSearchAgent.
+`<run-dir>/skim_indexes`. Параметр `--skim-index-dir` задаёт общий каталог индекса
+для нескольких версий. При одинаковом содержимом корпуса Skim повторно открывает
+готовый индекс. Параметр `--skim-agent-path` указывает на корень версии с пакетом
+`agent_search/`. Каждая версия загружается в отдельном процессе. Без `--skim-model`
+используется тестовая поисковая политика Skim без генерации содержательного ответа.
+
+Для эксперимента на 2Wiki поместите `selected_documents.jsonl` и
+`selected_questions_expanded.jsonl` из архива в `data/2wiki/`. Пути для запуска
+заданы в `data/optimization_config_example.json`. Значение `sample_size` задаёт число
+первых вопросов из указанного файла. При отсутствии этого параметра берётся весь файл.
+Оркестратор сохраняет выбранную разметку и корпус в `inputs/` рабочей папки
+эксперимента. В исходной копии Skim он задаёт единое требование давать развёрнутый
+ответ с промежуточными фактами, которое наследуют все кандидаты.
 
 В Python оркестратор передаёт путь в `runner.run(questions, run_dir, results_path=...)`.
 Runner записывает по строке на вопрос и публикует готовый JSONL после полного
 обхода итератора. В [`examples/orchestrator_demo.py`](examples/orchestrator_demo.py)
 метод `execute()` завершает обход перед возвратом. Тот же путь можно передать в Evaluator и Diagnostics.
+Для одного вопроса `runner.run_one(question, run_dir)` возвращает одну запись
+с ответом, статусом и временем выполнения, закрыв процесс агента.
 
 ### Результаты запуска
 

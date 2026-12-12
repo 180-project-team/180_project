@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from textwrap import dedent
 
-from app.runner import AgentRunner, CallableAdapter, SubprocessJSONLAdapter, load_questions
+from app.runner import AgentRunner, CallableAdapter, SkimSearchAdapter, SubprocessJSONLAdapter, load_questions
 
 ROOT = Path(__file__).resolve().parents[1]
 ECHO = ROOT / "examples" / "echo_agent.py"
@@ -91,6 +91,13 @@ class RunnerTests(unittest.TestCase):
         rows = self.run_batch([{"question": "bad"}, {"question": "good"}], continue_on_error=False)
         self.assertEqual([r["status"] for r in rows], ["error"])
         self.assertEqual(self.events[-1], "stop")
+
+    def test_run_one_closes_the_adapter_before_returning(self):
+        runner = AgentRunner(lambda _: self.factory())
+        result = runner.run_one("one", self.runs, question_id="single")
+        self.assertEqual(result["id"], "single")
+        self.assertEqual(result["answer"], "ONE")
+        self.assertEqual(self.events, ["start", ("ask", "one"), "stop"])
 
     def test_results_path_contains_exactly_the_rows_from_the_last_completed_run(self):
         path = self.runs / "nested" / "agent.jsonl"
@@ -221,6 +228,49 @@ class RunnerTests(unittest.TestCase):
         inp.write_text('{"question":""}\n', encoding="utf-8")
         with self.assertRaises(ValueError):
             load_questions(inp)
+
+    def test_skim_cannot_silently_substitute_an_installed_version(self):
+        root = Path(self.temp.name)
+        runner = AgentRunner(lambda _: SkimSearchAdapter(
+            root / "docs.jsonl", agent_path=root / "wrong", index_dir=root / "index",
+        ))
+        with self.assertRaisesRegex(RuntimeError, "Skim package not found"):
+            runner.run_one("question", self.runs)
+
+    def test_skim_recovers_after_a_timeout(self):
+        root = Path(self.temp.name)
+        package = root / "agent_search"
+        package.mkdir()
+        (package / "__init__.py").write_text(dedent("""\
+            import time
+
+            def as_units(docs):
+                return docs
+
+            class Agent:
+                def index(self, units):
+                    pass
+
+                def search(self, question, k):
+                    if question == "slow":
+                        time.sleep(5)
+                    self.last_trajectory_meta = {
+                        "final_answer": question, "trajectory": [], "stopped": "answer",
+                    }
+                    return []
+
+            def build_agent(*args, **kwargs):
+                return Agent()
+        """), encoding="utf-8")
+        corpus = root / "docs.jsonl"
+        corpus.write_text('{"id":"a","text":"test"}\n', encoding="utf-8")
+        runner = AgentRunner(lambda _: SkimSearchAdapter(
+            corpus, agent_path=root, index_dir=root / "index", question_timeout=0.25,
+        ))
+        slow, fast = runner.run([{"question": "slow"}, {"question": "fast"}], self.runs)
+        self.assertEqual(slow["status"], "error")
+        self.assertIn("TimeoutError", slow["error"])
+        self.assertEqual(fast["answer"], "fast")
 
 
 if __name__ == "__main__":

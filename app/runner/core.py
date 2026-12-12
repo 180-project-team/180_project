@@ -39,6 +39,13 @@ class AgentRunner:
             raise TypeError("adapter_factory must be callable")
         self._factory = adapter_factory
 
+    def run_one(
+        self, question: str, run_dir: str | Path, *, question_id: str = "1",
+    ) -> dict[str, Any]:
+        """Run one question and close the adapter before returning the result."""
+        result, = self.run([{"id": question_id, "question": question}], run_dir)
+        return result
+
     def run(
         self,
         questions: Iterable[Mapping[str, Any]],
