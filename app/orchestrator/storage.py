@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from app.prompt_optimizer.skim import SKIM_PROMPT
+
 
 TEXT_FILE_SUFFIXES = {
     ".py",
@@ -37,7 +39,6 @@ COPY_IGNORE_PATTERNS = (
     "*.pyo",
 )
 
-SKIM_PROMPT = Path("agent_search/tasks/research/prompt.md")
 FULL_ANSWER_RULE = (
     "Inside the tags, give a concise answer in English with the final answer and "
     "all necessary intermediate facts supported by the retrieved documents. "
@@ -164,6 +165,13 @@ def build_agent_code(agent_path: str | Path) -> str:
     root = check_source_agent(agent_path)
     parts = ["Структура проекта:", "", _build_tree(root)]
 
+    # L1 needs the project layout and the actual research task, not the corpus
+    # or thousands of examples bundled with a Skim checkout.
+    if (root / SKIM_PROMPT).is_file():
+        prompt = (root / SKIM_PROMPT).read_text(encoding="utf-8")
+        parts.extend(["", "", f"===== FILE: {SKIM_PROMPT.as_posix()} =====", "", prompt])
+        return "\n".join(parts)
+
     files = sorted(
         (
             path
@@ -192,27 +200,19 @@ def apply_patch(agent_path: str | Path, patch_path: str | Path) -> None:
     if not patch.is_file():
         raise FileNotFoundError(patch)
 
-    check = subprocess.run(
-        ["git", "apply", "--check", str(patch)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if check.returncode != 0:
-        message = check.stderr.strip() or check.stdout.strip()
-        raise RuntimeError(f"Файл .patch не прошел проверку: {message}")
-
-    result = subprocess.run(
-        ["git", "apply", str(patch)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        message = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(f"Не удалось применить файл .patch: {message}")
+    # The experiment may live inside another Git repository. Keep Git rooted
+    # at this copy so a parent worktree cannot cause a silently skipped patch.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(root.parent)
+    payload = patch.read_bytes()
+    for flags in (["--check"], []):
+        result = subprocess.run(
+            ["git", "apply", *flags, f"--include={SKIM_PROMPT.as_posix()}", "-"],
+            input=payload, cwd=root, env=env, capture_output=True, check=False,
+        )
+        if result.returncode:
+            message = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(f"Не удалось применить файл .patch: {message}")
 
 
 def _relative_path(path: Path, project_root: Path) -> str:

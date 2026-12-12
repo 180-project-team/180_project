@@ -13,6 +13,7 @@ from typing import Any
 
 from app.prompt_optimizer.diagnostic_report import load_diagnosis_reports, prompt_hypotheses
 from app.prompt_optimizer.models import digest
+from app.prompt_optimizer.skim import prompt_diff, skim_prompt
 from app.prompt_optimizer.source_generator import LLMSourcePatchGenerator, SourcePatchGenerator
 from app.prompt_optimizer.source_patch import SourcePromptPatch
 
@@ -24,6 +25,7 @@ class OptimizationResult:
     result_path: Path
     patch: SourcePromptPatch | None
     candidate_code: str
+    patch_path: Path | None = None
 
 
 class PromptOptimizer:
@@ -50,7 +52,8 @@ class PromptOptimizer:
         reports = load_diagnosis_reports(source)
         directory = Path(output_dir)
         names = ("candidate_code.txt", "changes.diff", "patch.json")
-        for name in names:
+        patch_path = directory / "prompt.patch"
+        for name in (*names, patch_path.name):
             output = directory / name
             if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
                 raise ValueError("Optimizer output overlaps the diagnostic input")
@@ -96,7 +99,15 @@ class PromptOptimizer:
             agent_code.splitlines(keepends=True), candidate.splitlines(keepends=True),
             fromfile="a/agent_snapshot.txt", tofile="b/agent_snapshot.txt",
         ))
+        prompt = skim_prompt(agent_code) if patch is not None else None
+        file_patch = None
+        if prompt is not None:
+            updated = skim_prompt(candidate)
+            if updated is None or updated == prompt:
+                raise ValueError("Missing Skim prompt change")
+            file_patch = prompt_diff(prompt, updated)
         manifest = {
+            "patch_path": patch_path.name if file_patch else None,
             "status": status, "reason": reason, "source_hash": digest(agent_code),
             "candidate_hash": digest(candidate), "diagnosis_path": str(source.resolve()),
             "reports_count": len(reports), "eligible_reports_count": len(eligible),
@@ -111,7 +122,15 @@ class PromptOptimizer:
             (staging / names[0]).write_text(candidate, encoding="utf-8", newline="")
             (staging / names[1]).write_text(changes, encoding="utf-8", newline="")
             (staging / names[2]).write_text(json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            if file_patch:
+                (staging / patch_path.name).write_text(file_patch, encoding="utf-8", newline="")
+                (staging / patch_path.name).replace(patch_path)
+            else:
+                patch_path.unlink(missing_ok=True)
             # Publish the manifest last. Use a separate output directory per call.
             for name in names:
                 (staging / name).replace(directory / name)
-        return OptimizationResult(status, reason, directory / "patch.json", patch, candidate)
+        return OptimizationResult(
+            status, reason, directory / "patch.json", patch, candidate,
+            patch_path if file_patch else None,
+        )

@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, ParamSpec, TypeVar
 
 from app.diagnostics import diagnose_run
@@ -36,6 +37,7 @@ from app.orchestrator.storage import (
     write_experiment_state,
 )
 from app.prompt_optimizer import PromptOptimizer
+from app.prompt_optimizer.skim import SKIM_PROMPT, skim_prompt
 from app.runner import AgentRunner, SkimSearchAdapter
 
 
@@ -68,6 +70,8 @@ class Orchestrator:
         self._outputs_prepared = False
 
     def run(self) -> ExperimentState:
+        if self._outputs_prepared:
+            raise RuntimeError("Для нового эксперимента создайте отдельный Orchestrator")
         try:
             self._prepare_experiment()
             self._run_baseline()
@@ -75,6 +79,10 @@ class Orchestrator:
             self._finalize()
             return self.state
         except Exception as exc:
+            if self.state.final is not None:
+                # A failure publishing the final state must not leave a successful export.
+                shutil.rmtree(self.state.final.final_agent_dir, ignore_errors=True)
+                self.state.final = None
             self.state.status = "failed"
             self.state.stop_reason = f"{self.state.current_stage}_error"
             self.state.error = f"{type(exc).__name__}: {exc}"
@@ -121,6 +129,8 @@ class Orchestrator:
             raise ValueError("Для запуска Skim укажите corpus_path в конфигурации")
         if not self.config.corpus_path.is_file():
             raise FileNotFoundError(self.config.corpus_path)
+        if self.config.final_agent_dir.resolve().is_relative_to(source_agent):
+            raise ValueError("Итоговая папка должна находиться вне папки исходного агента")
         if self.outputs_dir.is_relative_to(source_agent):
             raise ValueError("Рабочая папка эксперимента должна находиться вне папки агента")
 
@@ -235,6 +245,15 @@ class Orchestrator:
             iteration_state.agent_path = candidate_agent_path
             iteration_state.optimizer_result_path = optimizer_result_path
             iteration_state.patch_path = patch_path
+            if candidate_agent_path is None:
+                iteration_state.status = "completed"
+                iteration_state.accepted = False
+                self.state.stop_reason = (
+                    "no_candidate" if iteration_state.optimizer_status == "skipped"
+                    else "rejected_proposal"
+                )
+                self._save_state()
+                break
             self._save_state()
 
             self.state.current_stage = "runner"
@@ -364,51 +383,49 @@ class Orchestrator:
         diagnosis_path: Path,
         output_dir: Path,
         candidate_agent_path: Path,
-    ) -> tuple[Path, Path, Path]:
-        # Возможные значения optimizer_type: prompt, structure, code. Пока используется только prompt.
+    ) -> tuple[Path | None, Path, Path | None]:
         if self.config.optimizer_type != "prompt":
-            raise NotImplementedError(
-                f"Оптимизатор {self.config.optimizer_type} еще не подключен"
-            )
+            raise NotImplementedError(f"Неизвестный оптимизатор: {self.config.optimizer_type}")
 
+        iteration = self.state.iterations[-1]
         agent_code = build_agent_code(current_agent_path)
-        # TODO: позже передавать модулю оптимизации промптов историю предыдущих попыток для текущей принятой версии.
         optimizer = PromptOptimizer(self.llm_service)
+
         def optimize():
             result = optimizer.optimize(
-                diagnosis_path=diagnosis_path,
-                output_dir=output_dir,
-                agent_code=agent_code,
+                diagnosis_path=diagnosis_path, output_dir=output_dir, agent_code=agent_code,
             )
+            iteration.optimizer_status = result.status
+            iteration.optimizer_reason = result.reason
+            iteration.optimizer_result_path = result.result_path
+            iteration.patch_path = result.patch_path
             if result.status == "error":
                 raise RuntimeError(result.reason)
             return result
 
         result = self._run_with_retries(optimize)
+        if result.status in ("skipped", "rejected"):
+            return None, result.result_path, None
+        if result.status != "proposed" or result.patch_path is None:
+            raise RuntimeError("Оптимизатор не передал файл изменений Skim")
 
-        if result.status != "proposed":
-            # TODO: отдельно решить, как завершать оптимизацию, если модуль оптимизации промптов не предложил изменений.
-            raise NotImplementedError(
-                f"Модуль оптимизации промптов не создал кандидата: {result.reason}"
-            )
+        self.state.current_stage = "patch"
+        self._save_state()
+        expected = skim_prompt(result.candidate_code)
+        if expected is None or expected == skim_prompt(agent_code):
+            raise ValueError("В предложении отсутствует изменение промпта Skim")
 
-        # TODO: модуль оптимизации промптов должен возвращать файл .patch с изменениями кода и путями относительно корня агента.
-        patch_files = sorted(output_dir.glob("*.patch"))
-        if len(patch_files) != 1:
-            raise NotImplementedError(
-                "В папке модуля оптимизации промптов должен быть один файл .patch"
-            )
-        patch_path = patch_files[0]
+        def prepare_candidate() -> Path:
+            with TemporaryDirectory(dir=candidate_agent_path.parent) as tmp:
+                version = copy_agent(current_agent_path, Path(tmp) / "agent")
+                apply_patch(version, result.patch_path)
+                if (version / SKIM_PROMPT).read_text(encoding="utf-8") != expected:
+                    raise RuntimeError("Промпт кандидата не совпадает с предложением")
+                version.rename(candidate_agent_path)
+            return check_candidate_agent(candidate_agent_path)
 
-        copy_agent(current_agent_path, candidate_agent_path)
-        apply_patch(candidate_agent_path, patch_path)
-        check_candidate_agent(candidate_agent_path)
-
-        return (
-            candidate_agent_path.resolve(),
-            result.result_path.resolve(),
-            patch_path.resolve(),
-        )
+        candidate = self._run_with_retries(prepare_candidate)
+        return candidate, result.result_path, result.patch_path
 
     def _should_stop(self) -> bool:
         if self.config.stopping_mode == "max_iterations":
@@ -441,7 +458,11 @@ class Orchestrator:
         )
         self.state.status = "completed"
         self.state.current_stage = "completed"
-        self._save_state()
+        try:
+            self._save_state()
+        except Exception:
+            self.state.current_stage = "finalization"
+            raise
 
     def _read_target_metric(self, summary_path: Path) -> float | None:
         with summary_path.open(encoding="utf-8") as file:

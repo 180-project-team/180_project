@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from app.prompt_optimizer.models import digest
+from app.prompt_optimizer.skim import skim_prompt, validate_rule
 
 _TEXT_NAME = re.compile(r"(?:^|_)(?:prompts?|instructions?|template|description|system_message|developer_message)(?:_|$)", re.I)
 _SLOTS = re.compile(r"\$?\{\{.*?\}\}|\$?\{[^{}]*\}|%(?:\([^)]+\))?[#0 +\-]*\d*(?:\.\d+)?[diouxXeEfFgGcrsa%]", re.S)
@@ -178,15 +179,19 @@ class SourcePromptPatch:
         start = agent_code.find(before)
         if start < 0 or agent_code.find(before, start + 1) >= 0:
             raise ValueError("Patch before fragment must occur exactly once in agent_code")
-        _check_source_context(agent_code, start, start + len(before))
         if len(after) - len(before) > max_growth_chars:
             raise ValueError("Prompt growth limit exceeded")
-        old_tree, old_skeleton, old_actual = _normalized_fragment(before)
-        new_tree, new_skeleton, new_actual = _normalized_fragment(after)
-        if old_tree != new_tree or old_skeleton != new_skeleton:
-            raise ValueError("Patch may change only prompt text; code and template variables must remain unchanged")
-        if old_actual == new_actual:
-            raise ValueError("Patch must make a non-empty prompt change")
+        prompt = skim_prompt(agent_code)
+        if prompt is not None:
+            validate_rule(prompt, before, after)
+        else:
+            _check_source_context(agent_code, start, start + len(before))
+            old_tree, old_skeleton, old_actual = _normalized_fragment(before)
+            new_tree, new_skeleton, new_actual = _normalized_fragment(after)
+            if old_tree != new_tree or old_skeleton != new_skeleton:
+                raise ValueError("Patch may change only prompt text; code and template variables must remain unchanged")
+            if old_actual == new_actual:
+                raise ValueError("Patch must make a non-empty prompt change")
         if _SECRETS.search(after):
             raise ValueError("Potential secret embedded in candidate prompt")
         return cls(digest(agent_code), start, start + len(before), before, after, rationale,

@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.evaluator.comparison import Comparison
+from app.evaluator.metrics import METRIC_NAMES
 
 
 @dataclass
@@ -27,6 +28,26 @@ class ExperimentConfig:
     sample_size: int | None = None
 
     def __post_init__(self) -> None:
+        if self.target_metric not in METRIC_NAMES:
+            raise ValueError(f"Неизвестная метрика качества: {self.target_metric}")
+        stopping_mode = self.stopping_mode
+        max_iterations = self.max_iterations
+        improvement_threshold = self.improvement_threshold
+        if stopping_mode == "max_iterations":
+            if type(max_iterations) is not int or not 1 <= max_iterations <= 5:
+                raise ValueError("Для max_iterations нужно задать целое число от 1 до 5")
+        elif stopping_mode == "auto":
+            if not isinstance(improvement_threshold, (int, float)) or isinstance(
+                improvement_threshold,
+                bool,
+            ):
+                raise ValueError("Для auto нужно задать improvement_threshold")
+            improvement_threshold = float(improvement_threshold)
+            if not math.isfinite(improvement_threshold) or improvement_threshold <= 0:
+                raise ValueError("improvement_threshold должен быть больше нуля")
+        else:
+            raise ValueError(f"Неизвестный stopping_mode: {stopping_mode}")
+
         if self.sample_size is not None and (type(self.sample_size) is not int or self.sample_size < 1):
             raise ValueError("sample_size должен быть положительным целым числом")
         if type(self.max_steps) is not int or self.max_steps < 1:
@@ -72,21 +93,6 @@ class ExperimentConfig:
         max_iterations = data.get("max_iterations")
         improvement_threshold = data.get("improvement_threshold")
 
-        if stopping_mode == "max_iterations":
-            if type(max_iterations) is not int or not 1 <= max_iterations <= 5:
-                raise ValueError("Для max_iterations нужно задать целое число от 1 до 5")
-        elif stopping_mode == "auto":
-            if not isinstance(improvement_threshold, (int, float)) or isinstance(
-                improvement_threshold,
-                bool,
-            ):
-                raise ValueError("Для auto нужно задать improvement_threshold")
-            improvement_threshold = float(improvement_threshold)
-            if improvement_threshold <= 0:
-                raise ValueError("improvement_threshold должен быть больше нуля")
-        else:
-            raise ValueError(f"Неизвестный stopping_mode: {stopping_mode}")
-
         return cls(
             agent_path=resolve_path(required_text("agent_path")),
             evaluation_dataset_path=resolve_path(
@@ -124,6 +130,8 @@ class IterationState:
     diagnostics_results_path: Path | None = None
     diagnostics_summary_path: Path | None = None
     optimizer_result_path: Path | None = None
+    optimizer_status: str | None = None
+    optimizer_reason: str | None = None
     patch_path: Path | None = None
     agent_path: Path | None = None
     runner_results_path: Path | None = None
