@@ -201,3 +201,37 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(repeated.status, "rejected")
         self.assertIsNone(repeated.patch_path)
         self.assertFalse(result.patch_path.exists())
+
+    def test_repeat_from_saved_baseline_runs_only_the_candidate(self):
+        self.before_score = 1
+        self.run_experiment()
+        source = self.root / "run"
+        state_file = source / "experiment.json"
+        # Older pilot runs have no model field or progress file.
+        old = json.loads(state_file.read_text())
+        old.pop("model")
+        old["status"] = "running"
+        old["current_stage"] = "baseline_evaluator"
+        state_file.write_text(json.dumps(old))
+        before = state_file.read_bytes()
+        self.llm.model = "qwen3:8b"
+        self.before_score = 0.4
+        self.config.evaluation_dataset_path.unlink()
+        self.config.corpus_path.unlink()
+        (self.source / SKIM_PROMPT).unlink()
+        index = source / "skim_indexes"
+        index.mkdir()
+        (index / "marker").write_text("frozen")
+        from app.orchestrator.orchestrator import Orchestrator
+        original = Orchestrator._run_agent
+        with patch.object(Orchestrator, "_run_agent", autospec=True, side_effect=original) as run:
+            replay = run_pipeline(
+                self.llm, config=self.config, work_dir=self.root / "new", reuse_baseline=source,
+            )
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs["agent_path"], replay.iterations[0].agent_path)
+        self.assertTrue(replay.iterations[0].accepted)
+        self.assertEqual((self.root / "new/skim_indexes/marker").read_text(), "frozen")
+        self.assertEqual(state_file.read_bytes(), before)
+        self.assertEqual(replay.baseline.runner_results_path.read_bytes(),
+                         (source / "baseline/runner/results.jsonl").read_bytes())

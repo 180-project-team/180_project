@@ -153,6 +153,8 @@ class FinalState:
 class ExperimentState:
     config: ExperimentConfig
     run_id: str = field(default_factory=lambda: uuid4().hex)
+    model: str | None = None
+    reused_baseline: Path | None = None
     status: str = "running"
     current_stage: str = "preparation"
     current_accepted_agent_path: Path | None = None

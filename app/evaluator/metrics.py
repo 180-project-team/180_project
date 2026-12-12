@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Any
 
 from ragas.metrics.collections import ContextRecall
@@ -24,7 +25,7 @@ def _metric_value(result: Any) -> float | None:
         return None
 
     score = float(value)
-    return None if math.isnan(score) else score
+    return score if math.isfinite(score) else None
 
 
 class RagasMetrics:
@@ -41,8 +42,10 @@ class RagasMetrics:
         answer: str,
         reference_answer: str,
         contexts: list[str],
+        saved: dict[str, float] | None = None,
+        on_result: Callable[[dict[str, float | None]], None] | None = None,
     ) -> dict[str, float | None]:
-        values = {name: None for name in METRIC_NAMES}
+        values = {name: (saved or {}).get(name) for name in METRIC_NAMES}
 
         calculations = (
             (
@@ -78,10 +81,17 @@ class RagasMetrics:
         )
 
         for name, calculation in calculations:
+            if values[name] is not None:
+                LOGGER.info("  %s = %s (сохранено)", name, values[name])
+                continue
+            LOGGER.info("  Вычисляю %s", name)
             try:
                 values[name] = _metric_value(calculation())
-            except Exception:
-                LOGGER.exception("Не удалось посчитать метрику %s", name)
+            except Exception as exc:
+                LOGGER.error("Ошибка %s (%s): %.250s", name, type(exc).__name__, exc)
                 values[name] = None
+            if on_result is not None:
+                on_result(values)
+            LOGGER.info("  %s = %s", name, values[name] if values[name] is not None else "null")
 
         return values

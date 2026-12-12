@@ -16,6 +16,7 @@ def run_pipeline(
     *,
     config: ExperimentConfig | None = None,
     work_dir: str | Path | None = None,
+    reuse_baseline: Path | None = None,
 ) -> ExperimentState:
     if config is None:
         config = ExperimentConfig.from_json(
@@ -28,4 +29,4 @@ def run_pipeline(
         project_root=PROJECT_ROOT,
         work_dir=work_dir,
     )
-    return orchestrator.run()
+    return orchestrator.run(reuse_baseline=reuse_baseline)

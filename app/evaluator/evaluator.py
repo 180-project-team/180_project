@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from app.llm import LLMService
 
 from .metrics import METRIC_NAMES, RagasMetrics
+from .progress import EvaluationProgress
 from .ragas_llm import create_ragas_llm
 from .report import write_evaluation_report
 from .trajectory import (
@@ -84,7 +87,10 @@ def _read_jsonl(path: Path):
 
 
 class Evaluator:
-    def __init__(self, llm_service: LLMService) -> None:
+    def __init__(self, llm_service: LLMService, *, save_progress: bool = False) -> None:
+        self._save_progress = save_progress
+        self._model = llm_service.model
+        self._base_url = llm_service.base_url
         ragas_llm = create_ragas_llm(llm_service)
         self._metrics = RagasMetrics(ragas_llm)
 
@@ -104,6 +110,11 @@ class Evaluator:
             raise FileNotFoundError(results_path)
 
         dataset_by_id = _index_evaluation_dataset(evaluation_dataset)
+        progress = None
+        if self._save_progress:
+            progress = EvaluationProgress(
+                output_path / "progress.json", results_path, dataset_by_id, self._model, self._base_url,
+            )
         seen_ids: set[str] = set()
         evaluation_rows: list[dict[str, Any]] = []
 
@@ -144,12 +155,17 @@ class Evaluator:
             status = "ok" if can_evaluate else "error"
 
             metric_values = {name: None for name in METRIC_NAMES}
+            logging.getLogger(__name__).info(
+                "Вопрос %d/%d (%s), статус входа %s", len(seen_ids), len(dataset_by_id), result_id, status,
+            )
             if can_evaluate:
                 metric_values = self._metrics.calculate(
                     question=question,
                     answer=answer,
                     reference_answer=annotation["reference_answer"],
                     contexts=contexts,
+                    saved=progress.scores(result_id) if progress else None,
+                    on_result=partial(progress.save, result_id) if progress else None,
                 )
 
             evaluation_rows.append(

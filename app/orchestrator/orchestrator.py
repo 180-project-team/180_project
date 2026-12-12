@@ -68,13 +68,16 @@ class Orchestrator:
         self.state = ExperimentState(config=config)
         self._evaluation_dataset: list[dict[str, Any]] = []
         self._outputs_prepared = False
+        self._logged_stage = None
 
-    def run(self) -> ExperimentState:
+    def run(self, *, reuse_baseline: Path | None = None) -> ExperimentState:
         if self._outputs_prepared:
             raise RuntimeError("Для нового эксперимента создайте отдельный Orchestrator")
         try:
+            if reuse_baseline is not None:
+                self._load_baseline_config(reuse_baseline)
             self._prepare_experiment()
-            self._run_baseline()
+            self._run_baseline(self.state.reused_baseline)
             self._run_optimization_loop()
             self._finalize()
             return self.state
@@ -119,6 +122,7 @@ class Orchestrator:
         raise AssertionError("Недостижимый код")
 
     def _prepare_experiment(self) -> None:
+        self.state.model = self.llm_service.model if self.llm_service else None
         self.state.current_stage = "preparation"
         source_agent = check_source_agent(self.config.agent_path)
         check_final_agent_dir(self.config.final_agent_dir)
@@ -162,7 +166,28 @@ class Orchestrator:
         self.state.current_accepted_agent_path = baseline_agent_path
         self._save_state()
 
-    def _run_baseline(self) -> None:
+    def _load_baseline_config(self, source: Path) -> None:
+        """Replay a local pilot in a fresh directory, using its frozen inputs."""
+        source = source.resolve()
+        saved = json.loads((source / "experiment.json").read_text(encoding="utf-8"))
+        if not (saved.get("baseline") or {}).get("runner_results_path"):
+            raise ValueError("Исходный Runner ещё не завершён")
+        model = saved.get("model") or "qwen3:8b"  # Original pilot default
+        if model != self.llm_service.model:
+            raise ValueError(f"Используйте исходную модель {model}")
+        old = saved["config"]
+        self.config = replace(
+            self.config, agent_path=source / "baseline/agent",
+            corpus_path=source / "inputs/corpus.jsonl",
+            evaluation_dataset_path=source / "inputs/evaluation_dataset.jsonl",
+            sample_size=None, max_steps=old["max_steps"], question_timeout=old["question_timeout"],
+            target_metric=old["target_metric"], index_dir=None,
+        )
+        self.index_dir = self.outputs_dir / "skim_indexes"
+        self.state.config = self.config
+        self.state.reused_baseline = source
+
+    def _run_baseline(self, source: Path | None = None) -> None:
         if self.state.baseline is None:
             raise RuntimeError("Базовая версия агента не подготовлена")
 
@@ -170,11 +195,21 @@ class Orchestrator:
 
         self.state.current_stage = "baseline_runner"
         self._save_state()
-        runner_results_path = self._run_with_retries(
-            self._run_agent,
-            agent_path=self.state.baseline.agent_path,
-            output_dir=baseline_dir / "runner",
-        )
+        if source is not None:
+            runner_results_path = baseline_dir / "runner/results.jsonl"
+            shutil.copyfile(source / "baseline/runner/results.jsonl", runner_results_path)
+            if (source / "skim_indexes").is_dir():
+                shutil.copytree(source / "skim_indexes", self.index_dir)
+            previous = source / "baseline/evaluator/progress.json"
+            if previous.is_file():
+                shutil.copyfile(previous, baseline_dir / "evaluator/progress.json")
+            logger.info("Использую сохранённые ответы исходного агента")
+        else:
+            runner_results_path = self._run_with_retries(
+                self._run_agent,
+                agent_path=self.state.baseline.agent_path,
+                output_dir=baseline_dir / "runner",
+            )
         self.state.baseline.runner_results_path = runner_results_path
         self._save_state()
 
@@ -347,7 +382,7 @@ class Orchestrator:
         runner_results_path: Path,
         output_dir: Path,
     ) -> tuple[Path, Path, float | None]:
-        evaluator = Evaluator(self.llm_service)
+        evaluator = Evaluator(self.llm_service, save_progress=True)
         evaluator.evaluate(
             evaluation_dataset=self._evaluation_dataset,
             run_results_path=runner_results_path,
@@ -528,6 +563,9 @@ class Orchestrator:
         return rows
 
     def _save_state(self) -> None:
+        if self.state.current_stage != self._logged_stage:
+            logger.info("Этап: %s", self.state.current_stage)
+            self._logged_stage = self.state.current_stage
         write_experiment_state(
             self.state,
             self.experiment_path,
