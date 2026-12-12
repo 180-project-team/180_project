@@ -4,6 +4,9 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
+
+from app.evaluator.comparison import Comparison
 
 
 @dataclass
@@ -127,6 +130,7 @@ class IterationState:
     evaluation_results_path: Path | None = None
     evaluation_summary_path: Path | None = None
     target_metric_value: float | None = None
+    comparison: Comparison | None = None
     improvement: float | None = None
     accepted: bool | None = None
 
@@ -140,6 +144,7 @@ class FinalState:
 @dataclass
 class ExperimentState:
     config: ExperimentConfig
+    run_id: str = field(default_factory=lambda: uuid4().hex)
     status: str = "running"
     current_stage: str = "preparation"
     current_accepted_agent_path: Path | None = None

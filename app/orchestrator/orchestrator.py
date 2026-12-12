@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
 from app.diagnostics import diagnose_run
-from app.evaluator import Evaluator
+from app.evaluator import Evaluator, compare_evaluations
 from app.llm import LLMService
 from app.orchestrator.models import (
     BaselineState,
@@ -178,6 +178,8 @@ class Orchestrator:
 
         self.state.baseline.evaluation_results_path = evaluation_results_path
         self.state.baseline.evaluation_summary_path = evaluation_summary_path
+        if metric_value is None:
+            raise RuntimeError("У исходной версии нет ни одной оценки целевой метрики")
         self.state.baseline.target_metric_value = metric_value
 
         self.state.current_target_metric_value = metric_value
@@ -258,11 +260,16 @@ class Orchestrator:
             iteration_state.evaluation_summary_path = evaluation_summary_path
             iteration_state.target_metric_value = candidate_metric
 
-            current_metric = self._require_metric(
-                self.state.current_target_metric_value
+            self.state.current_stage = "decision"
+            comparison = compare_evaluations(
+                self._require_path(self.state.current_evaluation_results_path),
+                evaluation_results_path,
+                expected_ids=(row["id"] for row in self._evaluation_dataset),
+                metric=self.config.target_metric,
             )
-            improvement = candidate_metric - current_metric
-            accepted = should_accept_candidate(
+            iteration_state.comparison = comparison
+            improvement = comparison.improvement
+            accepted = improvement is not None and should_accept_candidate(
                 stopping_mode=self.config.stopping_mode,
                 improvement=improvement,
                 improvement_threshold=self.config.improvement_threshold,
@@ -284,7 +291,6 @@ class Orchestrator:
                     0 if accepted else self.state.failed_attempts + 1
                 )
 
-            self.state.current_stage = "decision"
             self._save_state()
 
             if self._should_stop():
@@ -321,7 +327,7 @@ class Orchestrator:
         *,
         runner_results_path: Path,
         output_dir: Path,
-    ) -> tuple[Path, Path, float]:
+    ) -> tuple[Path, Path, float | None]:
         evaluator = Evaluator(self.llm_service)
         evaluator.evaluate(
             evaluation_dataset=self._evaluation_dataset,
@@ -345,6 +351,8 @@ class Orchestrator:
             evaluation_results_path=evaluation_results_path,
             output_dir=output_dir,
             llm_service=self.llm_service,
+            run_id=self.state.run_id,
+            version_id=self._require_path(self.state.current_accepted_agent_path).parent.name,
         )
 
         return output_dir / "diagnoses.jsonl", output_dir / "summary.json"
@@ -435,17 +443,19 @@ class Orchestrator:
         self.state.current_stage = "completed"
         self._save_state()
 
-    def _read_target_metric(self, summary_path: Path) -> float:
+    def _read_target_metric(self, summary_path: Path) -> float | None:
         with summary_path.open(encoding="utf-8") as file:
             summary = json.load(file)
 
         metric = summary.get(self.config.target_metric)
-        if not isinstance(metric, dict) or metric.get("mean") is None:
+        if not isinstance(metric, dict) or "mean" not in metric:
             raise RuntimeError(
                 f"Не удалось получить target_metric {self.config.target_metric} "
                 f"из {summary_path}"
             )
 
+        if metric["mean"] is None:
+            return None
         try:
             return float(metric["mean"])
         except (TypeError, ValueError) as exc:
