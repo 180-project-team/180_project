@@ -7,12 +7,16 @@ modules. AgentRunner deliberately has no dependency on this service.
 from __future__ import annotations
 
 import json
+import logging
+import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .server import ManagedModelServer
+
+logger = logging.getLogger(__name__)
 
 
 class LLMService:
@@ -105,6 +109,7 @@ class LLMService:
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
             method="POST",
         )
+        started = time.perf_counter()
         try:
             with urlopen(request, timeout=self.request_timeout) as response:
                 data = json.load(response)
@@ -115,6 +120,17 @@ class LLMService:
             raise RuntimeError(f"LLM request failed: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError("LLM response must be a JSON object")
+        usage = data.get("usage") or {}
+        logger.info(
+            "LLM request: model=%s provider=%s duration=%.2fs "
+            "prompt_tokens=%s completion_tokens=%s cost=%s",
+            self.model,
+            data.get("provider"),
+            time.perf_counter() - started,
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            usage.get("cost"),
+        )
         return data
 
     def chat(self, messages: Sequence[Mapping[str, Any]], **options: Any) -> str:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -85,6 +86,7 @@ class RagasMetrics:
                 LOGGER.info("  %s = %s (сохранено)", name, values[name])
                 continue
             LOGGER.info("  Вычисляю %s", name)
+            started = time.perf_counter()
             try:
                 values[name] = _metric_value(calculation())
             except Exception as exc:
@@ -92,6 +94,11 @@ class RagasMetrics:
                 values[name] = None
             if on_result is not None:
                 on_result(values)
-            LOGGER.info("  %s = %s", name, values[name] if values[name] is not None else "null")
+            LOGGER.info(
+                "  %s = %s (%.2f сек.)",
+                name,
+                values[name] if values[name] is not None else "null",
+                time.perf_counter() - started,
+            )
 
         return values

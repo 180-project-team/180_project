@@ -4,6 +4,8 @@ import argparse
 import json
 import logging
 import math
+import os
+from urllib.parse import urlparse
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -15,12 +17,14 @@ from app.orchestrator.models import ExperimentConfig
 from app.orchestrator.optimization_pipeline import PROJECT_ROOT, run_pipeline
 
 
-def prepare_pilot(archive: Path, inputs: Path) -> tuple[Path, Path]:
+def prepare_pilot(archive: Path, inputs: Path, num_questions: int = 4) -> tuple[Path, Path]:
     """Use the original rows for selection only. Scoring uses expanded answers."""
     with ZipFile(archive) as data:
         selected = {}
+        all_questions = []
         for line in data.open("selected_questions.jsonl"):
             row = json.loads(line)
+            all_questions.append(row)
             selected.setdefault(row["type"], row)
         if len(selected) != 4:
             raise ValueError("Ожидалось четыре типа вопросов 2Wiki")
@@ -32,7 +36,10 @@ def prepare_pilot(archive: Path, inputs: Path) -> tuple[Path, Path]:
             references[row["id"]] = row
 
         items = []
-        for original in selected.values():
+        if num_questions > len(all_questions):
+            raise ValueError("Недостаточно вопросов в архиве")
+        chosen = list(selected.values()) if num_questions == 4 else all_questions[:num_questions]
+        for original in chosen:
             item = references[original["id"]]
             answer = item.get("reference_answer")
             if item["question"] != original["question"] or not isinstance(answer, str) or not answer.strip():
@@ -56,13 +63,21 @@ def main():
     parser.add_argument("--model", default="qwen3:8b")
     parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "data/optimization_config_example.json")
+    parser.add_argument("--num-questions", type=int, default=4)
     args = parser.parse_args()
+    if args.num_questions <= 0:
+        parser.error("Количество вопросов должно быть положительным")
+    api_key = "EMPTY"
+    if urlparse(args.base_url).hostname == "openrouter.ai":
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        if not api_key:
+            parser.error("Не задан OPENROUTER_API_KEY")
     if (args.archive is None) == (args.from_baseline is None):
         parser.error("Укажите либо ZIP, либо --from-baseline с папкой эксперимента")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("Таймаут должен быть положительным")
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    for module in ("app.evaluator", "app.orchestrator"):
+    for module in ("app.evaluator", "app.orchestrator", "app.llm"):
         logging.getLogger(module).setLevel(logging.INFO)
     config = ExperimentConfig.from_json(args.config, PROJECT_ROOT)
     agent = args.from_baseline / "baseline/agent" if args.from_baseline else config.agent_path
@@ -70,10 +85,10 @@ def main():
         if path is not None and not path.is_file():
             parser.error(f"Уточните путь в конфигурации: {path}")
     root = PROJECT_ROOT / "runs" / f"pilot_{uuid4().hex[:12]}"
-    with LLMService(model=args.model, base_url=args.base_url, request_timeout=args.timeout) as llm:
+    with LLMService(model=args.model, base_url=args.base_url, api_key=api_key, request_timeout=args.timeout) as llm:
         if args.archive is not None:
-            corpus, questions = prepare_pilot(args.archive, root / "data")
-            config = replace(config, corpus_path=corpus, evaluation_dataset_path=questions, sample_size=4)
+            corpus, questions = prepare_pilot(args.archive, root / "data", args.num_questions)
+            config = replace(config, corpus_path=corpus, evaluation_dataset_path=questions, sample_size=args.num_questions)
         config = replace(
             config,
             stopping_mode="max_iterations", max_iterations=1, improvement_threshold=None,
