@@ -14,10 +14,14 @@ class SourcePatchGenerator(Protocol):
 
 
 class LLMSourcePatchGenerator:
-    def __init__(self, llm_service: Any):
+    def __init__(self, llm_service: Any, *, batch_size: int = 25):
         if not callable(getattr(llm_service, "chat", None)):
             raise TypeError("llm_service must provide chat(messages, **options)")
+        if type(batch_size) is not int or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+
         self.llm_service = llm_service
+        self.batch_size = batch_size
 
     def generate(self, agent_code: str, reports: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
         system = (
@@ -43,19 +47,43 @@ class LLMSourcePatchGenerator:
                 "hypothesis_id, rule_index (zero-based integer), after (one revised English "
                 "bullet starting with '- '), and rationale. Preserve the guideline's intent. "
                 "Give general advice for answering fully with supported intermediate facts. "
+                "Consider hypothesis occurrences across reports and prioritize recurring issues when appropriate. "
                 "Never insert answers, examples, variables, tags, code or new tool instructions. "
                 'If no change is appropriate return {"no_change":true,"reason":"..."}.'
             )
-            # Send each kind of advice once, preserving its original evidence reference.
+            # Aggregate hypotheses across batches.
             advice = {}
-            for report in reports:
-                for hypothesis in report["hypotheses"]:
-                    advice.setdefault(hypothesis["hypothesis_id"], {
-                        "report_index": report["report_index"],
-                        "hypothesis_id": hypothesis["hypothesis_id"],
-                        "advice": hypothesis["advice"],
-                    })
-            payload = {"rules": rules, "hypotheses": list(advice.values())}
+
+            for start in range(0, len(reports), self.batch_size):
+                batch = reports[start:start + self.batch_size]
+
+                for report in batch:
+                    seen = set()
+
+                    for hypothesis in report["hypotheses"]:
+                        hypothesis_id = hypothesis["hypothesis_id"]
+
+                        if hypothesis_id in seen:
+                            continue
+                        seen.add(hypothesis_id)
+
+                        item = advice.setdefault(hypothesis_id, {
+                            "report_index": report["report_index"],
+                            "hypothesis_id": hypothesis_id,
+                            "advice": hypothesis["advice"],
+                            "occurrences": 0,
+                        })
+
+                        item["occurrences"] += 1
+
+            payload = {
+                "rules": rules,
+                "reports_count": len(reports),
+                "hypotheses": sorted(
+                    advice.values(),
+                    key=lambda item: -item["occurrences"],
+                ),
+            }
         else:
             payload = {"agent_code": agent_code, "reports": list(reports)}
         raw = self.llm_service.chat([
