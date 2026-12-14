@@ -4,16 +4,19 @@ import json
 import logging
 import shutil
 import sys
+import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Any, ParamSpec, TypeVar
 
 from app.diagnostics import diagnose_run
 from app.evaluator import Evaluator, compare_evaluations
 from app.llm import LLMService
-from app.orchestrator.batching import split_batches
+from app.orchestrator.batching import BatchResult, run_batches, split_batches
 from app.orchestrator.models import (
     BaselineState,
     ExperimentConfig,
@@ -69,6 +72,7 @@ class Orchestrator:
         self.state = ExperimentState(config=config)
         self._evaluation_dataset: list[dict[str, Any]] = []
         self._batches: list[list[dict[str, Any]]] = []
+        self._index_startup_lock = Lock()
         self._outputs_prepared = False
         self._logged_stage = None
 
@@ -105,6 +109,12 @@ class Orchestrator:
     def _run_with_retries(
         self, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     ) -> T:
+        return self._retry_stage(self.state.current_stage, operation, *args, **kwargs)
+
+    @staticmethod
+    def _retry_stage(
+        stage: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
         max_attempts = 3
         for attempt in range(1, max_attempts + 1):
             try:
@@ -116,7 +126,7 @@ class Orchestrator:
                     raise
                 logger.warning(
                     "Ошибка модуля на этапе %s, попытка %d/%d; повторный запуск",
-                    self.state.current_stage,
+                    stage,
                     attempt,
                     max_attempts,
                     exc_info=True,
@@ -353,11 +363,72 @@ class Orchestrator:
             if self._should_stop():
                 break
 
-    def _run_agent(self, *, agent_path: Path, output_dir: Path) -> Path:
+    def _run_batches(
+        self, *, agent_path: Path, output_dir: Path, with_diagnostics: bool,
+    ) -> list[BatchResult]:
+        """Execute local chains only. State and global reports belong to the caller."""
+        if not self._batches:
+            raise RuntimeError("Выборка эксперимента не подготовлена")
+        run_id = self.state.run_id
+        version_id = agent_path.parent.name
+        logger.info(
+            "%s: вопросов %d, размер батча %s, батчей %d, потоков %d",
+            version_id, len(self._evaluation_dataset), self.config.batch_size or len(self._evaluation_dataset),
+            len(self._batches), min(self.config.max_workers, len(self._batches)),
+        )
+
+        def process_batch(batch_id: int, rows: list[dict[str, Any]]) -> BatchResult:
+            directory = output_dir / "batches" / f"batch_{batch_id:03d}"
+            label = f"{version_id}/{directory.name}"
+            started = time.perf_counter()
+            logger.info("%s: начало, вопросов %d", label, len(rows))
+            runner_dir = directory / "runner"
+            evaluator_dir = directory / "evaluator"
+            runner_dir.mkdir(parents=True)
+            evaluator_dir.mkdir()
+
+            def execute(
+                stage: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs,
+            ) -> T:
+                name = f"{label}/{stage}"
+                begin = time.perf_counter()
+                logger.info("%s: начало", name)
+                try:
+                    result = self._retry_stage(name, operation, *args, **kwargs)
+                except Exception as exc:
+                    raise RuntimeError(f"Ошибка {name}: {exc}") from exc
+                logger.info("%s: завершено за %.2f с", name, time.perf_counter() - begin)
+                return result
+
+            runner_path = execute(
+                "runner", self._run_agent, agent_path=agent_path, output_dir=runner_dir,
+                evaluation_dataset=rows,
+            )
+            evaluation_path, _, _ = execute(
+                "evaluator", self._evaluate, runner_results_path=runner_path,
+                output_dir=evaluator_dir, evaluation_dataset=rows,
+            )
+            diagnosis = None
+            if with_diagnostics:
+                diagnosis = execute(
+                    "diagnostics", diagnose_run, run_results_path=runner_path,
+                    evaluation_results_path=evaluation_path, output_dir=directory / "diagnostics",
+                    llm_service=self.llm_service, run_id=run_id, version_id=version_id,
+                )
+            logger.info("%s: завершён за %.2f с", label, time.perf_counter() - started)
+            return BatchResult(batch_id, runner_path, evaluation_path, diagnosis)
+
+        return run_batches(self._batches, max_workers=self.config.max_workers, process_batch=process_batch)
+
+    def _run_agent(
+        self, *, agent_path: Path, output_dir: Path,
+        evaluation_dataset: list[dict[str, Any]] | None = None,
+    ) -> Path:
         results_path = output_dir / "results.jsonl"
+        rows = self._evaluation_dataset if evaluation_dataset is None else evaluation_dataset
         questions = [
             {"id": row["id"], "question": row["question"]}
-            for row in self._evaluation_dataset
+            for row in rows
         ]
 
         def make_adapter(_: Path) -> SkimSearchAdapter:
@@ -365,6 +436,7 @@ class Orchestrator:
                 self.corpus_path,
                 agent_path=agent_path,
                 index_dir=self.index_dir,
+                startup_lock=self._index_startup_lock,
                 python=self.config.skim_python or sys.executable,
                 model=self.llm_service.model,
                 api_base=self.llm_service.base_url,
@@ -375,8 +447,10 @@ class Orchestrator:
 
         runner = AgentRunner(make_adapter)
         # The runner publishes the JSONL file when its iterator is exhausted.
-        for _ in runner.run(questions, output_dir, results_path=results_path):
-            pass
+        successful = sum(
+            result["status"] == "ok" for result in runner.run(questions, output_dir, results_path=results_path)
+        )
+        logger.info("%s/runner: успешно %d, ошибок %d", output_dir.parent.name, successful, len(rows) - successful)
         return results_path
 
     def _evaluate(
@@ -384,13 +458,15 @@ class Orchestrator:
         *,
         runner_results_path: Path,
         output_dir: Path,
+        evaluation_dataset: list[dict[str, Any]] | None = None,
     ) -> tuple[Path, Path, float | None]:
-        evaluator = Evaluator(self.llm_service, save_progress=True)
-        evaluator.evaluate(
-            evaluation_dataset=self._evaluation_dataset,
-            run_results_path=runner_results_path,
-            output_dir=output_dir,
-        )
+        with ExitStack() as resources:
+            evaluator = Evaluator(self.llm_service, save_progress=True, resources=resources)
+            evaluator.evaluate(
+                evaluation_dataset=self._evaluation_dataset if evaluation_dataset is None else evaluation_dataset,
+                run_results_path=runner_results_path,
+                output_dir=output_dir,
+            )
 
         results_path = output_dir / "results.jsonl"
         summary_path = output_dir / "summary.json"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -87,11 +88,13 @@ def _read_jsonl(path: Path):
 
 
 class Evaluator:
-    def __init__(self, llm_service: LLMService, *, save_progress: bool = False) -> None:
+    def __init__(
+        self, llm_service: LLMService, *, save_progress: bool = False, resources: ExitStack | None = None,
+    ) -> None:
         self._save_progress = save_progress
         self._model = llm_service.model
         self._base_url = llm_service.base_url
-        ragas_llm = create_ragas_llm(llm_service)
+        ragas_llm = create_ragas_llm(llm_service, resources=resources)
         self._metrics = RagasMetrics(ragas_llm)
 
     def evaluate(
