@@ -30,6 +30,14 @@ class EvaluationProgress:
 
     def save(self, question_id: str, values: dict) -> None:
         self.rows[question_id] = dict(values)
+        self._write()
+
+    def save_all(self, rows: dict[str, dict]) -> None:
+        """Publish scores for a complete frozen input in a single write."""
+        self.rows = {key: dict(values) for key, values in rows.items()}
+        self._write()
+
+    def _write(self) -> None:
         data = json.dumps({"key": self.key, "rows": self.rows}, allow_nan=False, indent=2)
         with NamedTemporaryFile(dir=self.path.parent, delete=False, mode="w", encoding="utf-8") as file:
             file.write(data + "\n")

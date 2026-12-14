@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,11 @@ class SkimSearchAdapter(SubprocessJSONLAdapter):
         startup_timeout: float = 180.0,
         question_timeout: float = 300.0,
         shutdown_timeout: float = 5.0,
+        startup_lock: AbstractContextManager | None = None,
     ) -> None:
         if max_steps < 1:
             raise ValueError("Skim max_steps must be positive")
+        self._startup_lock = startup_lock if startup_lock is not None else nullcontext()
 
         executable = os.fspath(python)
         if os.path.dirname(executable):
@@ -57,9 +60,24 @@ class SkimSearchAdapter(SubprocessJSONLAdapter):
             shutdown_timeout=shutdown_timeout,
         )
 
+    def start(self) -> None:
+        # Both initial startup and timeout recovery must wait for Lucene's
+        # writer to finish. The worker sends ready only after agent.index().
+        with self._startup_lock:
+            super().start()
+
+    def stop(self) -> None:
+        super().stop()
+        self._broken = False
+
     def ask(self, question: str) -> dict[str, Any]:
         # A late reply after a timeout belongs to the old worker.
-        if self._broken and self.process is not None:
+        if self._broken or (self.process is not None and self.process.poll() is not None):
             self.stop()
-            self.start()
+            try:
+                self.start()
+            except Exception:
+                # Startup cleanup removed the process. Retry on the next question only.
+                self._broken = True
+                raise
         return super().ask(question)

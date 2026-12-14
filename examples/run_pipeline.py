@@ -64,6 +64,8 @@ def main():
     parser.add_argument("--base-url", default="http://127.0.0.1:11434/v1")
     parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "data/optimization_config_example.json")
     parser.add_argument("--num-questions", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, help="Максимальное число вопросов в батче")
+    parser.add_argument("--max-workers", type=int, help="Максимальное число одновременно выполняемых батчей")
     args = parser.parse_args()
     if args.num_questions <= 0:
         parser.error("Количество вопросов должно быть положительным")
@@ -79,7 +81,15 @@ def main():
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     for module in ("app.evaluator", "app.orchestrator", "app.llm"):
         logging.getLogger(module).setLevel(logging.INFO)
-    config = ExperimentConfig.from_json(args.config, PROJECT_ROOT)
+    try:
+        config = ExperimentConfig.from_json(args.config, PROJECT_ROOT)
+        config = replace(
+            config,
+            batch_size=config.batch_size if args.batch_size is None else args.batch_size,
+            max_workers=config.max_workers if args.max_workers is None else args.max_workers,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     agent = args.from_baseline / "baseline/agent" if args.from_baseline else config.agent_path
     for path in (agent / "agent_search/__init__.py", config.skim_python):
         if path is not None and not path.is_file():

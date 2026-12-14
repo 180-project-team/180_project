@@ -4,15 +4,20 @@ import json
 import logging
 import shutil
 import sys
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Any, ParamSpec, TypeVar
 
-from app.diagnostics import diagnose_run
+from app.diagnostics import DiagnosisBatchResult, diagnose_run
+from app.diagnostics.artifacts import write_diagnosis_result
 from app.evaluator import Evaluator, compare_evaluations
 from app.llm import LLMService
+from app.orchestrator.batching import BatchResult, merge_batch_results, run_batches, split_batches
 from app.orchestrator.models import (
     BaselineState,
     ExperimentConfig,
@@ -46,6 +51,19 @@ P = ParamSpec("P")
 T = TypeVar("T")
 
 
+@contextmanager
+def _timed(label: str) -> Iterator[None]:
+    started = time.perf_counter()
+    logger.info("%s: начало", label)
+    try:
+        yield
+    except BaseException:
+        logger.info("%s: прервано через %.3f с", label, time.perf_counter() - started)
+        raise
+    else:
+        logger.info("%s: завершено за %.3f с", label, time.perf_counter() - started)
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -67,19 +85,24 @@ class Orchestrator:
         self.experiment_path = self.outputs_dir / "experiment.json"
         self.state = ExperimentState(config=config)
         self._evaluation_dataset: list[dict[str, Any]] = []
+        self._batches: list[list[dict[str, Any]]] = []
+        self._index_startup_lock = Lock()
         self._outputs_prepared = False
         self._logged_stage = None
 
     def run(self, *, reuse_baseline: Path | None = None) -> ExperimentState:
         if self._outputs_prepared:
             raise RuntimeError("Для нового эксперимента создайте отдельный Orchestrator")
+        started = time.perf_counter()
         try:
-            if reuse_baseline is not None:
-                self._load_baseline_config(reuse_baseline)
-            self._prepare_experiment()
-            self._run_baseline(self.state.reused_baseline)
-            self._run_optimization_loop()
-            self._finalize()
+            with _timed("Подготовка эксперимента"):
+                if reuse_baseline is not None:
+                    self._load_baseline_config(reuse_baseline)
+                self._prepare_experiment()
+            baseline_diagnosis = self._run_baseline(self.state.reused_baseline)
+            self._run_optimization_loop(baseline_diagnosis)
+            with _timed("Экспорт итогового агента"):
+                self._finalize()
             return self.state
         except Exception as exc:
             if self.state.final is not None:
@@ -99,9 +122,19 @@ class Orchestrator:
             if self._outputs_prepared:
                 self._save_state()
             raise
+        finally:
+            logger.info("Эксперимент %s: %s, общее время %.3f с", self.state.run_id,
+                        self.state.status, time.perf_counter() - started)
 
     def _run_with_retries(
         self, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        with _timed(self.state.current_stage):
+            return self._retry_stage(self.state.current_stage, operation, *args, **kwargs)
+
+    @staticmethod
+    def _retry_stage(
+        stage: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     ) -> T:
         max_attempts = 3
         for attempt in range(1, max_attempts + 1):
@@ -114,7 +147,7 @@ class Orchestrator:
                     raise
                 logger.warning(
                     "Ошибка модуля на этапе %s, попытка %d/%d; повторный запуск",
-                    self.state.current_stage,
+                    stage,
                     attempt,
                     max_attempts,
                     exc_info=True,
@@ -139,6 +172,8 @@ class Orchestrator:
             raise ValueError("Рабочая папка эксперимента должна находиться вне папки агента")
 
         prepare_outputs(self.outputs_dir)
+        # Claim this directory before allowing even a failed run to write state.
+        self.corpus_path.parent.mkdir()
         self._outputs_prepared = True
         self._evaluation_dataset = self._load_evaluation_dataset(
             self.config.evaluation_dataset_path
@@ -147,9 +182,9 @@ class Orchestrator:
             if self.config.sample_size > len(self._evaluation_dataset):
                 raise ValueError("sample_size превышает количество вопросов")
             self._evaluation_dataset = self._evaluation_dataset[:self.config.sample_size]
+        self._batches = split_batches(self._evaluation_dataset, self.config.batch_size)
 
         # Both inputs belong to the experiment, independent of the version being run.
-        self.corpus_path.parent.mkdir(parents=True)
         shutil.copyfile(self.config.corpus_path, self.corpus_path)
         snapshot = self.corpus_path.parent / "evaluation_dataset.jsonl"
         with snapshot.open("w", encoding="utf-8") as file:
@@ -169,6 +204,8 @@ class Orchestrator:
     def _load_baseline_config(self, source: Path) -> None:
         """Replay a local pilot in a fresh directory, using its frozen inputs."""
         source = source.resolve()
+        if any(path.resolve().is_relative_to(source) for path in (self.outputs_dir, self.config.final_agent_dir)):
+            raise FileExistsError("Результаты повторного запуска должны находиться вне исходного эксперимента")
         saved = json.loads((source / "experiment.json").read_text(encoding="utf-8"))
         if not (saved.get("baseline") or {}).get("runner_results_path"):
             raise ValueError("Исходный Runner ещё не завершён")
@@ -187,53 +224,88 @@ class Orchestrator:
         self.state.config = self.config
         self.state.reused_baseline = source
 
-    def _run_baseline(self, source: Path | None = None) -> None:
-        if self.state.baseline is None:
+    def _run_baseline(self, source: Path | None = None) -> DiagnosisBatchResult | None:
+        baseline = self.state.baseline
+        if baseline is None:
             raise RuntimeError("Базовая версия агента не подготовлена")
 
-        baseline_dir = self.outputs_dir / "baseline"
+        diagnosis = self._evaluate_version(baseline, source=source)
+        if baseline.target_metric_value is None:
+            raise RuntimeError("У исходной версии нет ни одной оценки целевой метрики")
 
-        self.state.current_stage = "baseline_runner"
+        self.state.current_target_metric_value = baseline.target_metric_value
+        self.state.current_runner_results_path = baseline.runner_results_path
+        self.state.current_evaluation_results_path = baseline.evaluation_results_path
+        self.state.current_evaluation_summary_path = baseline.evaluation_summary_path
+        self._save_state()
+        return diagnosis
+
+    def _evaluate_version(
+        self, version: BaselineState | IterationState, *, source: Path | None = None,
+    ) -> DiagnosisBatchResult | None:
+        """Publish one version on the controller thread, after all its batches succeed."""
+        agent_path = self._require_path(version.agent_path)
+        directory = agent_path.parent
+        baseline = isinstance(version, BaselineState)
+        with _timed(f"Версия {directory.name}"):
+            if self.config.batch_size is None or source is not None:
+                self._evaluate_sequentially(version, agent_path, source)
+                return None
+
+            self.state.current_stage = "baseline_batches" if baseline else "candidate_batches"
+            self._save_state()
+            results = self._run_batches(
+                agent_path=agent_path, output_dir=directory, with_diagnostics=baseline,
+            )
+            logger.info("%s: суммарное время батчей %.3f с", directory.name,
+                        sum(result.elapsed_seconds for result in results))
+            with _timed(f"Агрегация {directory.name}"):
+                merged = merge_batch_results(
+                    results, batches=self._batches, output_dir=directory,
+                    model=self.llm_service.model, base_url=self.llm_service.base_url,
+                    run_id=self.state.run_id, version_id=directory.name, with_diagnostics=baseline,
+                )
+            version.runner_results_path = merged.runner_results_path
+            version.evaluation_results_path = merged.evaluation_results_path
+            version.evaluation_summary_path = merged.evaluation_summary_path
+            version.target_metric_value = self._read_target_metric(merged.evaluation_summary_path)
+            return merged.diagnosis_result
+
+    def _evaluate_sequentially(
+        self, version: BaselineState | IterationState, agent_path: Path, source: Path | None,
+    ) -> None:
+        """Keep the original Runner checkpoint and resume partial baseline scores."""
+        directory = agent_path.parent
+        prefix = "baseline_" if isinstance(version, BaselineState) else ""
+        self.state.current_stage = prefix + "runner"
         self._save_state()
         if source is not None:
-            runner_results_path = baseline_dir / "runner/results.jsonl"
-            shutil.copyfile(source / "baseline/runner/results.jsonl", runner_results_path)
-            if (source / "skim_indexes").is_dir():
-                shutil.copytree(source / "skim_indexes", self.index_dir)
-            previous = source / "baseline/evaluator/progress.json"
-            if previous.is_file():
-                shutil.copyfile(previous, baseline_dir / "evaluator/progress.json")
-            logger.info("Использую сохранённые ответы исходного агента")
+            with _timed("Восстановление baseline"):
+                runner_results_path = directory / "runner/results.jsonl"
+                shutil.copyfile(source / "baseline/runner/results.jsonl", runner_results_path)
+                if (source / "skim_indexes").is_dir():
+                    shutil.copytree(source / "skim_indexes", self.index_dir)
+                previous = source / "baseline/evaluator/progress.json"
+                if previous.is_file():
+                    shutil.copyfile(previous, directory / "evaluator/progress.json")
+                logger.info("Использую сохранённые ответы исходного агента")
         else:
             runner_results_path = self._run_with_retries(
-                self._run_agent,
-                agent_path=self.state.baseline.agent_path,
-                output_dir=baseline_dir / "runner",
+                self._run_agent, agent_path=agent_path, output_dir=directory / "runner",
             )
-        self.state.baseline.runner_results_path = runner_results_path
+        version.runner_results_path = runner_results_path
         self._save_state()
 
-        self.state.current_stage = "baseline_evaluator"
+        self.state.current_stage = prefix + "evaluator"
         self._save_state()
-        evaluation_results_path, evaluation_summary_path, metric_value = self._run_with_retries(
-            self._evaluate,
-            runner_results_path=runner_results_path,
-            output_dir=baseline_dir / "evaluator",
+        results, summary, score = self._run_with_retries(
+            self._evaluate, runner_results_path=runner_results_path, output_dir=directory / "evaluator",
         )
+        version.evaluation_results_path = results
+        version.evaluation_summary_path = summary
+        version.target_metric_value = score
 
-        self.state.baseline.evaluation_results_path = evaluation_results_path
-        self.state.baseline.evaluation_summary_path = evaluation_summary_path
-        if metric_value is None:
-            raise RuntimeError("У исходной версии нет ни одной оценки целевой метрики")
-        self.state.baseline.target_metric_value = metric_value
-
-        self.state.current_target_metric_value = metric_value
-        self.state.current_runner_results_path = runner_results_path
-        self.state.current_evaluation_results_path = evaluation_results_path
-        self.state.current_evaluation_summary_path = evaluation_summary_path
-        self._save_state()
-
-    def _run_optimization_loop(self) -> None:
+    def _run_optimization_loop(self, baseline_diagnosis: DiagnosisBatchResult | None = None) -> None:
         while True:
             iteration_number = self.state.iteration + 1
             iteration_dir = self.outputs_dir / f"iteration_{iteration_number:03d}"
@@ -259,12 +331,14 @@ class Orchestrator:
             self.state.current_stage = "diagnostics"
             self._save_state()
 
-            diagnostics_results_path, diagnostics_summary_path = self._run_with_retries(
-                self._diagnose,
-                output_dir=diagnostics_dir
-            )
-            iteration_state.diagnostics_results_path = diagnostics_results_path
-            iteration_state.diagnostics_summary_path = diagnostics_summary_path
+            if baseline_diagnosis is not None:
+                # The first iteration owns a copy of the exact parent reports used by L1.
+                self._run_with_retries(write_diagnosis_result, diagnostics_dir, baseline_diagnosis)
+                baseline_diagnosis = None
+            else:
+                self._run_with_retries(self._diagnose, output_dir=diagnostics_dir)
+            iteration_state.diagnostics_results_path = diagnostics_dir / "diagnoses.jsonl"
+            iteration_state.diagnostics_summary_path = diagnostics_dir / "summary.json"
             self._save_state()
 
             self.state.current_stage = "optimizer"
@@ -272,7 +346,7 @@ class Orchestrator:
             candidate_agent_path, optimizer_result_path, patch_path = (
                 self._optimize_agent(
                     current_agent_path=current_agent_path,
-                    diagnosis_path=diagnostics_results_path,
+                    diagnosis_path=iteration_state.diagnostics_results_path,
                     output_dir=optimizer_dir,
                     candidate_agent_path=iteration_dir / "agent",
                 )
@@ -291,36 +365,16 @@ class Orchestrator:
                 break
             self._save_state()
 
-            self.state.current_stage = "runner"
-            self._save_state()
-            runner_results_path = self._run_with_retries(
-                self._run_agent,
-                agent_path=candidate_agent_path,
-                output_dir=runner_dir,
-            )
-            iteration_state.runner_results_path = runner_results_path
-            self._save_state()
-
-            self.state.current_stage = "evaluator"
-            self._save_state()
-            evaluation_results_path, evaluation_summary_path, candidate_metric = (
-                self._run_with_retries(
-                    self._evaluate,
-                    runner_results_path=runner_results_path,
-                    output_dir=evaluator_dir,
-                )
-            )
-            iteration_state.evaluation_results_path = evaluation_results_path
-            iteration_state.evaluation_summary_path = evaluation_summary_path
-            iteration_state.target_metric_value = candidate_metric
+            self._evaluate_version(iteration_state)
 
             self.state.current_stage = "decision"
-            comparison = compare_evaluations(
-                self._require_path(self.state.current_evaluation_results_path),
-                evaluation_results_path,
-                expected_ids=(row["id"] for row in self._evaluation_dataset),
-                metric=self.config.target_metric,
-            )
+            with _timed(f"Сравнение {current_agent_path.parent.name} и {iteration_dir.name}"):
+                comparison = compare_evaluations(
+                    self._require_path(self.state.current_evaluation_results_path),
+                    self._require_path(iteration_state.evaluation_results_path),
+                    expected_ids=(row["id"] for row in self._evaluation_dataset),
+                    metric=self.config.target_metric,
+                )
             iteration_state.comparison = comparison
             improvement = comparison.improvement
             accepted = improvement is not None and should_accept_candidate(
@@ -335,10 +389,10 @@ class Orchestrator:
 
             if accepted:
                 self.state.current_accepted_agent_path = candidate_agent_path
-                self.state.current_target_metric_value = candidate_metric
-                self.state.current_runner_results_path = runner_results_path
-                self.state.current_evaluation_results_path = evaluation_results_path
-                self.state.current_evaluation_summary_path = evaluation_summary_path
+                self.state.current_target_metric_value = iteration_state.target_metric_value
+                self.state.current_runner_results_path = iteration_state.runner_results_path
+                self.state.current_evaluation_results_path = iteration_state.evaluation_results_path
+                self.state.current_evaluation_summary_path = iteration_state.evaluation_summary_path
 
             if self.config.stopping_mode == "auto":
                 self.state.failed_attempts = (
@@ -350,11 +404,71 @@ class Orchestrator:
             if self._should_stop():
                 break
 
-    def _run_agent(self, *, agent_path: Path, output_dir: Path) -> Path:
+    def _run_batches(
+        self, *, agent_path: Path, output_dir: Path, with_diagnostics: bool,
+    ) -> list[BatchResult]:
+        """Execute local chains only. State and global reports belong to the caller."""
+        if not self._batches:
+            raise RuntimeError("Выборка эксперимента не подготовлена")
+        run_id = self.state.run_id
+        version_id = agent_path.parent.name
+        logger.info(
+            "%s: вопросов %d, размер батча %s, батчей %d, потоков %d",
+            version_id, len(self._evaluation_dataset), self.config.batch_size or len(self._evaluation_dataset),
+            len(self._batches), min(self.config.max_workers, len(self._batches)),
+        )
+
+        def process_batch(batch_id: int, rows: list[dict[str, Any]]) -> BatchResult:
+            directory = output_dir / "batches" / f"batch_{batch_id:03d}"
+            label = f"{version_id}/{directory.name}"
+            started = time.perf_counter()
+            logger.info("%s: начало, вопросов %d", label, len(rows))
+            runner_dir = directory / "runner"
+            evaluator_dir = directory / "evaluator"
+            runner_dir.mkdir(parents=True)
+            evaluator_dir.mkdir()
+
+            def execute(
+                stage: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs,
+            ) -> T:
+                name = f"{label}/{stage}"
+                try:
+                    with _timed(name):
+                        return self._retry_stage(name, operation, *args, **kwargs)
+                except Exception as exc:
+                    logger.info("%s: прерван через %.3f с", label, time.perf_counter() - started)
+                    raise RuntimeError(f"Ошибка {name}: {exc}") from exc
+
+            runner_path = execute(
+                "runner", self._run_agent, agent_path=agent_path, output_dir=runner_dir,
+                evaluation_dataset=rows,
+            )
+            evaluation_path, _, _ = execute(
+                "evaluator", self._evaluate, runner_results_path=runner_path,
+                output_dir=evaluator_dir, evaluation_dataset=rows,
+            )
+            diagnosis = None
+            if with_diagnostics:
+                diagnosis = execute(
+                    "diagnostics", diagnose_run, run_results_path=runner_path,
+                    evaluation_results_path=evaluation_path, output_dir=directory / "diagnostics",
+                    llm_service=self.llm_service, run_id=run_id, version_id=version_id,
+                )
+            elapsed = time.perf_counter() - started
+            logger.info("%s: завершён за %.3f с", label, elapsed)
+            return BatchResult(batch_id, runner_path, evaluation_path, diagnosis, elapsed)
+
+        return run_batches(self._batches, max_workers=self.config.max_workers, process_batch=process_batch)
+
+    def _run_agent(
+        self, *, agent_path: Path, output_dir: Path,
+        evaluation_dataset: list[dict[str, Any]] | None = None,
+    ) -> Path:
         results_path = output_dir / "results.jsonl"
+        rows = self._evaluation_dataset if evaluation_dataset is None else evaluation_dataset
         questions = [
             {"id": row["id"], "question": row["question"]}
-            for row in self._evaluation_dataset
+            for row in rows
         ]
 
         def make_adapter(_: Path) -> SkimSearchAdapter:
@@ -362,6 +476,7 @@ class Orchestrator:
                 self.corpus_path,
                 agent_path=agent_path,
                 index_dir=self.index_dir,
+                startup_lock=self._index_startup_lock,
                 python=self.config.skim_python or sys.executable,
                 model=self.llm_service.model,
                 api_base=self.llm_service.base_url,
@@ -372,8 +487,10 @@ class Orchestrator:
 
         runner = AgentRunner(make_adapter)
         # The runner publishes the JSONL file when its iterator is exhausted.
-        for _ in runner.run(questions, output_dir, results_path=results_path):
-            pass
+        successful = sum(
+            result["status"] == "ok" for result in runner.run(questions, output_dir, results_path=results_path)
+        )
+        logger.info("%s/runner: успешно %d, ошибок %d", output_dir.parent.name, successful, len(rows) - successful)
         return results_path
 
     def _evaluate(
@@ -381,20 +498,22 @@ class Orchestrator:
         *,
         runner_results_path: Path,
         output_dir: Path,
+        evaluation_dataset: list[dict[str, Any]] | None = None,
     ) -> tuple[Path, Path, float | None]:
-        evaluator = Evaluator(self.llm_service, save_progress=True)
-        evaluator.evaluate(
-            evaluation_dataset=self._evaluation_dataset,
-            run_results_path=runner_results_path,
-            output_dir=output_dir,
-        )
+        with ExitStack() as resources:
+            evaluator = Evaluator(self.llm_service, save_progress=True, resources=resources)
+            evaluator.evaluate(
+                evaluation_dataset=self._evaluation_dataset if evaluation_dataset is None else evaluation_dataset,
+                run_results_path=runner_results_path,
+                output_dir=output_dir,
+            )
 
         results_path = output_dir / "results.jsonl"
         summary_path = output_dir / "summary.json"
         metric_value = self._read_target_metric(summary_path)
         return results_path, summary_path, metric_value
 
-    def _diagnose(self, *, output_dir: Path) -> tuple[Path, Path]:
+    def _diagnose(self, *, output_dir: Path) -> None:
         run_results_path = self._require_path(self.state.current_runner_results_path)
         evaluation_results_path = self._require_path(
             self.state.current_evaluation_results_path
@@ -408,8 +527,6 @@ class Orchestrator:
             run_id=self.state.run_id,
             version_id=self._require_path(self.state.current_accepted_agent_path).parent.name,
         )
-
-        return output_dir / "diagnoses.jsonl", output_dir / "summary.json"
 
     def _optimize_agent(
         self,
@@ -503,6 +620,8 @@ class Orchestrator:
         with summary_path.open(encoding="utf-8") as file:
             summary = json.load(file)
 
+        logger.info("%s/evaluator: успешно %s, ошибок %s", summary_path.parent.parent.name,
+                    summary.get("successful_questions"), summary.get("failed_questions"))
         metric = summary.get(self.config.target_metric)
         if not isinstance(metric, dict) or "mean" not in metric:
             raise RuntimeError(

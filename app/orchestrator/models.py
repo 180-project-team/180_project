@@ -26,6 +26,8 @@ class ExperimentConfig:
     max_steps: int = 50
     question_timeout: float = 300.0
     sample_size: int | None = None
+    batch_size: int | None = None
+    max_workers: int = 1
 
     def __post_init__(self) -> None:
         if self.target_metric not in METRIC_NAMES:
@@ -48,8 +50,11 @@ class ExperimentConfig:
         else:
             raise ValueError(f"Неизвестный stopping_mode: {stopping_mode}")
 
-        if self.sample_size is not None and (type(self.sample_size) is not int or self.sample_size < 1):
-            raise ValueError("sample_size должен быть положительным целым числом")
+        for name, value in (("sample_size", self.sample_size), ("batch_size", self.batch_size)):
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError(f"{name} должен быть положительным целым числом")
+        if type(self.max_workers) is not int or self.max_workers < 1:
+            raise ValueError("max_workers должен быть положительным целым числом")
         if type(self.max_steps) is not int or self.max_steps < 1:
             raise ValueError("max_steps должен быть положительным целым числом")
         if (
@@ -110,6 +115,8 @@ class ExperimentConfig:
             max_steps=data.get("max_steps", 50),
             question_timeout=data.get("question_timeout", 300.0),
             sample_size=data.get("sample_size"),
+            batch_size=data.get("batch_size"),
+            max_workers=data.get("max_workers", 1),
         )
 
 
