@@ -4,6 +4,8 @@
   "corpus_path": "data/2wiki/selected_documents.jsonl",
   "evaluation_dataset_path": "data/2wiki/selected_questions_expanded.jsonl",
   "sample_size": 4,
+  "batch_size": null,
+  "max_workers": 1,
   "max_steps": 12,
   "question_timeout": 300,
   "final_agent_dir": "optimized_agent",

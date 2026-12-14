@@ -13,6 +13,7 @@ from typing import Any, ParamSpec, TypeVar
 from app.diagnostics import diagnose_run
 from app.evaluator import Evaluator, compare_evaluations
 from app.llm import LLMService
+from app.orchestrator.batching import split_batches
 from app.orchestrator.models import (
     BaselineState,
     ExperimentConfig,
@@ -67,6 +68,7 @@ class Orchestrator:
         self.experiment_path = self.outputs_dir / "experiment.json"
         self.state = ExperimentState(config=config)
         self._evaluation_dataset: list[dict[str, Any]] = []
+        self._batches: list[list[dict[str, Any]]] = []
         self._outputs_prepared = False
         self._logged_stage = None
 
@@ -147,6 +149,7 @@ class Orchestrator:
             if self.config.sample_size > len(self._evaluation_dataset):
                 raise ValueError("sample_size превышает количество вопросов")
             self._evaluation_dataset = self._evaluation_dataset[:self.config.sample_size]
+        self._batches = split_batches(self._evaluation_dataset, self.config.batch_size)
 
         # Both inputs belong to the experiment, independent of the version being run.
         self.corpus_path.parent.mkdir(parents=True)
