@@ -51,7 +51,8 @@ def _read_jsonl(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
             raise OSError(f"{path}:{line_number + 1}: could not read JSONL ({exc})") from exc
 
 
-def _index_rows(path: Path, *, runner: bool) -> dict[str, dict[str, Any]]:
+def index_artifact_rows(path: Path, *, runner: bool) -> dict[str, dict[str, Any]]:
+    """Validate a Runner or Evaluator artifact and index its rows by normalized ID."""
     rows: dict[str, dict[str, Any]] = {}
     first_lines: dict[str, int] = {}
     for line_number, row in _read_jsonl(path):
@@ -93,8 +94,8 @@ def load_diagnostic_cases(
     """
     run_path = Path(run_results_path)
     evaluation_path = Path(evaluation_results_path)
-    runner_rows = _index_rows(run_path, runner=True)
-    evaluation_rows = _index_rows(evaluation_path, runner=False)
+    runner_rows = index_artifact_rows(run_path, runner=True)
+    evaluation_rows = index_artifact_rows(evaluation_path, runner=False)
     if runner_rows.keys() != evaluation_rows.keys():
         missing_runner = sorted(evaluation_rows.keys() - runner_rows.keys())
         missing_evaluator = sorted(runner_rows.keys() - evaluation_rows.keys())
@@ -145,16 +146,21 @@ def diagnose_run(
     inputs = Path(run_results_path), Path(evaluation_results_path)
     cases = load_diagnostic_cases(*inputs)
     directory = Path(output_dir).resolve()
-    reports_path = directory / "diagnoses.jsonl"
-    summary_path = directory / "summary.json"
-    outputs = reports_path, summary_path
-    _check_output_paths(inputs, outputs)
+    _check_output_paths(inputs, (directory / "diagnoses.jsonl", directory / "summary.json"))
 
     batch = diagnose(
         cases, run_id=run_id, version_id=version_id, quality_thresholds=quality_thresholds,
         classifier=LLMClassifier(llm_service) if llm_service is not None else None,
     )
 
+    write_diagnosis_result(directory, batch)
+    return batch
+
+
+def write_diagnosis_result(directory: Path, batch: DiagnosisBatchResult) -> None:
+    """Publish a prepared result without re-running rules or the classifier."""
+    reports_path = directory / "diagnoses.jsonl"
+    summary_path = directory / "summary.json"
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=directory, prefix=".diagnostics-") as temporary:
         staging = Path(temporary)
@@ -164,7 +170,5 @@ def diagnose_run(
                 reports.write("\n")
         summary = json.dumps(asdict(batch.summary), ensure_ascii=False, allow_nan=False, indent=2)
         (staging / summary_path.name).write_text(summary + "\n", encoding="utf-8", newline="\n")
-        for output in outputs:
+        for output in (reports_path, summary_path):
             (staging / output.name).replace(output)
-
-    return batch
