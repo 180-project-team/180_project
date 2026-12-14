@@ -25,6 +25,7 @@ class BatchResult:
     runner_results_path: Path
     evaluation_results_path: Path
     diagnosis_result: DiagnosisBatchResult | None
+    elapsed_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
