@@ -1,15 +1,21 @@
 """Full optimization with real worker processes and deterministic offline judgments."""
 
 import json
+import logging
+import math
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from unittest.mock import patch
+
+from openai import OpenAI
 
 from app.diagnostics import diagnose_run
 from app.evaluator.metrics import ContextRecall, FactualCorrectnessPatched, FaithfulnessPatched
@@ -21,6 +27,7 @@ from app.orchestrator.storage import (
     FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, prepare_outputs, write_experiment_state,
 )
 from app.prompt_optimizer import PromptOptimizer
+from app.runner import SkimSearchAdapter
 from examples import run_pipeline as cli
 
 
@@ -84,10 +91,7 @@ class ParallelPipelineTests(unittest.TestCase):
             target_metric="fact_recall", batch_size=2, max_workers=2, sample_size=5,
         )
         self.config.corpus_path.write_text('{"id":"d","text":"Evidence"}\n', encoding="utf-8")
-        self.config.evaluation_dataset_path.write_text("".join(
-            json.dumps({"id": key, "question": key, "reference_answer": "secret-" + key}) + "\n"
-            for key in [*IDS, "outside-sample"]
-        ), encoding="utf-8")
+        self.write_sample(IDS)
         self.llm = LLMService(model="offline")
         self.scores = {0: [0.3] * 5, 1: [0.4] * 4 + [0], 2: [0.1] * 5, 3: [0.2] * 5}
         self.proposals = []
@@ -103,12 +107,19 @@ class ParallelPipelineTests(unittest.TestCase):
                 return 1
             with self.lock:
                 self.judgments.append((int(method), key))
-            return self.scores[int(method)][IDS.index(key)]
+            return self.scores[int(method)][self.ids.index(key)]
 
         self.enterContext(patch.object(FactualCorrectnessPatched, "score", score))
         for metric in (ContextRecall, FaithfulnessPatched):
             self.enterContext(patch.object(metric, "score", return_value=1))
         self.enterContext(patch.object(self.llm, "chat", self.chat))
+
+    def write_sample(self, ids):
+        self.ids = ids
+        self.config.evaluation_dataset_path.write_text("".join(
+            json.dumps({"id": key, "question": key, "reference_answer": "secret-" + key}) + "\n"
+            for key in [*ids, "outside-sample"]
+        ), encoding="utf-8")
 
     def chat(self, messages, **kwargs):
         payload = json.loads(messages[1]["content"])
@@ -197,6 +208,197 @@ class ParallelPipelineTests(unittest.TestCase):
                              [IDS[:2], IDS[2:4], IDS[4:]])
         self.assertFalse(list(root.glob("iteration_001/batches/*/diagnostics")))
         self.assertEqual(len(self.judgments), 10)
+
+    def test_stress_100_questions_matches_sequential(self):
+        self.write_sample([f"q-{i * 37 % 100}" for i in range(100)])
+        self.scores = {0: [0.1 + (i % 7) / 20 for i in range(100)],
+                       1: [0.5 + (i % 3) / 10 for i in range(100)]}
+        expected = self.run_stress_case(None, 1)
+        for size, workers in ((17, 1), (10, 2), (7, 5), (10, 10)):
+            with self.subTest(size=size, workers=workers):
+                self.assertEqual(self.run_stress_case(size, workers), expected)
+
+    def run_stress_case(self, size, workers):
+        self.proposals.clear()
+        self.classifications.clear()
+        self.judgments.clear()
+        processes, clients = [], []
+        gate = threading.Barrier(workers, timeout=15)
+        first_wave = set(self.ids[::size or 100][:workers])
+        second_done = threading.Event()
+        ask = SkimSearchAdapter.ask
+
+        def observe(adapter, question):
+            if adapter._next_id == 0:
+                with self.lock:
+                    processes.append((adapter.process, adapter._reader))
+                if question in first_wave:
+                    gate.wait()
+                    # The next version starts only after this first batch has finished.
+                    if workers > 1 and question == self.ids[0]:
+                        self.assertTrue(second_done.wait(15))
+                        second_done.clear()
+            return ask(adapter, question)
+
+        def client(**kwargs):
+            instance = OpenAI(**kwargs)
+            with self.lock:
+                clients.append(instance)
+            return instance
+
+        def completion(record):
+            if "/batch_002: завершён за " in record.getMessage():
+                second_done.set()
+            return True
+
+        logger = logging.getLogger(MODULE)
+        logger.addFilter(completion)
+        original = PromptOptimizer.optimize
+        try:
+            with self.assertLogs(logger, "INFO") as logs, \
+                    patch.object(SkimSearchAdapter, "ask", observe), \
+                    patch("app.evaluator.ragas_llm.OpenAI", client), \
+                    patch.object(PromptOptimizer, "optimize", autospec=True, side_effect=original) as optimize:
+                state = self.experiment(f"stress_{size}_{workers}", sample_size=100,
+                                        batch_size=size, max_workers=workers)
+        finally:
+            logger.removeFilter(completion)
+
+        count = 2 * math.ceil(100 / (size or 100))
+        self.assertEqual(len(processes), count)
+        self.assertTrue(all(p.poll() is not None and not t.is_alive() for p, t in processes))
+        self.assertFalse(any(t.name.startswith("batch_") for t in threading.enumerate()))
+        self.assertEqual(len(set(clients)), count)
+        self.assertTrue(all(c.is_closed() for c in clients))
+        self.assertEqual(optimize.call_count, 1)
+        self.assertEqual(len(self.proposals), 1)
+        self.assertEqual(self.proposals[0]["reports_count"], 100)
+        self.assertEqual(len(self.classifications), 100)
+        self.assertCountEqual(self.judgments, [(m, key) for m in (0, 1) for key in self.ids])
+        candidate, = state.iterations
+        self.assertTrue(candidate.accepted)
+        self.assertEqual(candidate.comparison.paired_count, 100)
+        result = [candidate.comparison, candidate.patch_path.read_bytes(), snapshot(state.final.final_agent_dir)]
+        for version in (state.baseline, candidate):
+            name = version.agent_path.parent.name
+            if workers > 1:
+                log = "\n".join(logs.output)
+                self.assertLess(log.index(name + "/batch_002: завершён"), log.index(name + "/batch_001: завершён"))
+            for path in (version.runner_results_path, version.evaluation_results_path):
+                records = rows(path)
+                self.assertEqual([r["id"] for r in records], self.ids)
+                self.assertTrue(all(r["status"] == "ok" for r in records))
+                result.append([dict(r, duration_ms=None) for r in records])
+            summary = read_json(version.evaluation_summary_path)
+            del summary["duration_ms"]
+            result.append(summary)
+        reports = rows(candidate.diagnostics_results_path)
+        self.assertEqual([r["case_id"] for r in reports], self.ids)
+        result.append([dict(r, run_id=None) for r in reports])
+        summary = read_json(candidate.diagnostics_summary_path)
+        for record in [summary, *summary["patterns"]]:
+            record["run_id"] = None
+        result.append(summary)
+        return result
+
+    def local_service(self, respond, timeout=5):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200 if self.path == "/v1/models" else 404)
+                self.end_headers()
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                result = respond(body["messages"])
+                if result is None:
+                    return  # Drop the connection without a reply.
+                status, payload = result
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        return LLMService(model="offline", base_url=f"http://127.0.0.1:{server.server_port}/v1",
+                          request_timeout=timeout, api_key="local-test-key")
+
+    def test_http_parallel_diagnostics_then_429_and_503_retry_only_optimizer(self):
+        gate = threading.Barrier(2, timeout=4)
+        proposals, questions = [], []
+
+        def respond(messages):
+            payload = json.loads(messages[-1]["content"])
+            if "rules" in payload:
+                proposals.append(payload)
+                if len(proposals) < 3:
+                    return (429 if len(proposals) == 1 else 503), {"error": "temporarily unavailable"}
+            else:
+                with self.lock:
+                    questions.append(payload)
+                    wait = len(questions) <= 2
+                if wait:
+                    gate.wait()
+            return 200, {"choices": [{"message": {"content": self.chat(messages)}}],
+                         "provider": "loopback", "usage": {"prompt_tokens": 13, "completion_tokens": 5, "cost": 0.01}}
+
+        with self.local_service(respond) as self.llm, self.assertLogs("app", "INFO") as logs, \
+                patch(MODULE + ".apply_patch", wraps=apply_patch) as apply:
+            state = self.experiment()
+        self.assertTrue(state.iterations[0].accepted)
+        self.assertEqual(len(questions), 5)
+        self.assertEqual(proposals, self.proposals * 3)
+        self.assertEqual(len(proposals), 3)
+        self.assertEqual(apply.call_count, 1)
+        self.assertCountEqual(self.judgments, [(m, key) for m in (0, 1) for key in IDS])
+        messages = "\n".join(logs.output)
+        self.assertIn("LLM HTTP 429", messages)
+        self.assertIn("LLM HTTP 503", messages)
+        self.assertNotIn("local-test-key", messages)
+        usage = [line for line in logs.output if "LLM request:" in line]
+        self.assertEqual(len(usage), 6)
+        for line in usage:
+            self.assertRegex(line, r"model=offline provider=loopback duration=\d+\.\d+s "
+                                   r"prompt_tokens=13 completion_tokens=5 cost=0\.01$")
+
+    def test_http_failures_do_not_break_other_requests_or_expose_key(self):
+        gate = threading.Barrier(2, timeout=3)
+        release = threading.Event()
+
+        def respond(messages):
+            prompt = messages[-1]["content"]
+            if prompt == "slow":
+                release.wait(5)
+                return None
+            if prompt == "disconnect":
+                return None
+            if prompt == "error":
+                return 502, {"error": "local-test-key " + "x" * 2048}
+            gate.wait()
+            return 200, {"choices": [{"message": {"content": prompt}}]}
+
+        with self.local_service(respond, timeout=0.5) as service, ThreadPoolExecutor(4) as pool:
+            try:
+                calls = {q: pool.submit(service.ask, q) for q in ("slow", "disconnect", "one", "two")}
+                for q in ("one", "two"):
+                    self.assertEqual(calls[q].result(timeout=4), q)
+                for q in ("slow", "disconnect"):
+                    with self.assertRaisesRegex(RuntimeError, "LLM request failed"):
+                        calls[q].result(timeout=4)
+                with self.assertRaisesRegex(RuntimeError, "HTTP 502") as failure:
+                    service.ask("error")
+                self.assertTrue(failure.exception.__cause__.closed)
+                self.assertNotIn("local-test-key", str(failure.exception))
+            finally:
+                release.set()
 
     def test_auto_uses_last_accepted_parent_after_rejection(self):
         state = self.experiment(stopping_mode="auto", max_iterations=None, improvement_threshold=0.02)

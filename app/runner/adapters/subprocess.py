@@ -144,6 +144,7 @@ class SubprocessJSONLAdapter:
             proc.stdin.write(json.dumps({"id": request_id, "question": question}, ensure_ascii=False) + "\n")
             proc.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
+            self._broken = True
             raise RuntimeError(f"Could not send question to agent: {exc}") from exc
         response = self._read_json(self.question_timeout)
         if response.get("id") != request_id:
@@ -188,6 +189,8 @@ class SubprocessJSONLAdapter:
                     proc.wait(timeout=self.shutdown_timeout)
                 if proc.stdout is not None:
                     proc.stdout.close()
+                if self._reader is not None and self._reader.is_alive():
+                    self._reader.join(timeout=self.shutdown_timeout)
         finally:
             self._reader = None
             if self._log is not None:

@@ -4,18 +4,21 @@ import json
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from unittest.mock import patch
 
+import httpx
 from openai import OpenAI
 from ragas.llms import InstructorLLM
 
 from app.diagnostics import diagnose_run
 from app.evaluator import Evaluator
 from app.evaluator.metrics import METRIC_NAMES, RagasMetrics
+from app.evaluator.ragas_llm import create_ragas_llm
 from app.llm import LLMService
 from app.orchestrator.batching import BatchResult, run_batches
 from app.orchestrator.models import ExperimentConfig
@@ -235,6 +238,50 @@ class ExecutionTests(unittest.TestCase):
             self.assertTrue(result.evaluation_results_path.with_name("progress.json").exists())
             self.assertFalse((result.runner_results_path.parents[1] / "diagnostics").exists())
 
+    def test_ragas_sdk_transient_errors_retry_only_the_affected_request(self):
+        gate = threading.Barrier(2, timeout=5)
+        clients = []
+        requests = {}
+        lock = threading.Lock()
+
+        def client(**kwargs):
+            with lock:
+                status = (429, 503)[len(clients)]
+                requests[status] = []
+
+                def respond(request):
+                    requests[status].append(json.loads(request.content))
+                    if len(requests[status]) == 1:
+                        gate.wait()
+                        return httpx.Response(status, headers={"retry-after-ms": "1"},
+                                              json={"error": {"message": "retry"}})
+                    answer = {"classifications": [{"statement": "A", "attributed": 1, "reason": "yes"}]}
+                    return httpx.Response(200, json={
+                        "id": "test", "object": "chat.completion", "created": 1, "model": "offline",
+                        "choices": [{"index": 0, "finish_reason": "stop",
+                                     "message": {"role": "assistant", "content": json.dumps(answer)}}],
+                    })
+
+                sdk = OpenAI(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(respond)))
+                clients.append(sdk)
+                return sdk
+
+        def score(question):
+            with ExitStack() as stack:
+                metrics = RagasMetrics(create_ragas_llm(self.llm, resources=stack))
+                return metrics.retrieval_fact_recall.score(
+                    user_input=question, retrieved_contexts=["A"], reference="A",
+                ).value
+
+        with patch("app.evaluator.ragas_llm.OpenAI", client), ThreadPoolExecutor(2) as pool:
+            self.assertEqual(list(pool.map(score, ["case-one", "case-two"])), [1, 1])
+        self.assertFalse(gate.broken)
+        self.assertEqual(set(requests), {429, 503})
+        for first, retry in requests.values():
+            self.assertEqual(first, retry)
+        self.assertNotEqual(requests[429][0], requests[503][0])
+        self.assertTrue(all(c.is_closed() for c in clients))
+
     def test_timeout_restart_holds_startup_lock_through_ready(self):
         self.config.batch_size = 3
         self.config.question_timeout = 0.25
@@ -264,6 +311,64 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(error["status"], "error")
         self.assertEqual([r["status"] for r in read_rows(result.evaluation_results_path)], ["error", "ok", "error"])
         self.assertEqual(len(result.diagnosis_result.reports), 3)
+
+    def test_worker_exit_between_questions_reopens_index_before_next_request(self):
+        adapter = SkimSearchAdapter(self.config.corpus_path, agent_path=self.config.agent_path,
+                                    index_dir=self.root / "index")
+        self.addCleanup(adapter.stop)
+        adapter.start()
+        first = adapter.process
+        self.assertEqual(adapter.ask("first")["answer"], "first")
+        first.terminate()
+        first.wait(timeout=5)
+        self.assertEqual(adapter.ask("next")["answer"], "next")
+        self.assertIsNot(adapter.process, first)
+        self.assertTrue(first.stdout.closed and first.stdin.closed)
+
+    def test_broken_pipe_does_not_resend_question_or_reuse_damaged_channel(self):
+        adapter = SkimSearchAdapter(self.config.corpus_path, agent_path=self.config.agent_path,
+                                    index_dir=self.root / "index")
+        self.addCleanup(adapter.stop)
+        adapter.start()
+        first = adapter.process
+        with patch.object(first.stdin, "write", side_effect=BrokenPipeError) as write, \
+                self.assertRaisesRegex(RuntimeError, "Could not send question"):
+            adapter.ask("lost")
+        write.assert_called_once()
+        self.assertEqual(adapter.ask("next")["answer"], "next")
+        self.assertIsNot(adapter.process, first)
+        self.assertIsNotNone(first.poll())
+        adapter.stop()
+        with self.assertRaisesRegex(RuntimeError, "not running"):
+            adapter.ask("after stop")
+
+    def test_failed_restart_after_timeout_does_not_poison_remaining_questions(self):
+        self.config.batch_size = 4
+        self.config.question_timeout = 0.25
+        self.prepare("slow", "unavailable", "next", "last", "other batch")
+        read = SkimSearchAdapter._read_json
+        processes = []
+        lock = self.orch._index_startup_lock
+
+        def interrupt_restart(adapter, timeout):
+            response = read(adapter, timeout)
+            if response.get("ready"):
+                processes.append((adapter.process, adapter._reader, lock.locked()))
+                if adapter._next_id == 1 and not getattr(adapter, "interrupted", False):
+                    adapter.interrupted = True
+                    raise OSError("index temporarily unavailable")
+            return response
+
+        with patch.object(SkimSearchAdapter, "_read_json", interrupt_restart), \
+                patch.object(RagasMetrics, "calculate", return_value=dict.fromkeys(METRIC_NAMES, 1)):
+            first, second = self.run_local()
+        slow, failed, recovered, last = read_rows(first.runner_results_path)
+        self.assertIn("TimeoutError", slow["error"])
+        self.assertIn("index temporarily unavailable", failed["error"])
+        self.assertEqual([recovered["answer"], last["answer"]], ["next", "last"])
+        self.assertEqual(read_rows(second.runner_results_path)[0]["answer"], "other batch")
+        self.assertEqual(len(processes), 4)
+        self.assertTrue(all(held and p.poll() is not None and not t.is_alive() for p, t, held in processes))
 
     def test_retries_are_local_to_each_stage(self):
         self.prepare("one")

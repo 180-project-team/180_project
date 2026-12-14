@@ -114,7 +114,13 @@ class LLMService:
             with urlopen(request, timeout=self.request_timeout) as response:
                 data = json.load(response)
         except HTTPError as exc:
-            detail = exc.read(1000).decode("utf-8", errors="replace")
+            # HTTPError owns a response stream, even if its body is only partially read.
+            with exc:
+                key = self.api_key.encode("utf-8") if self.api_key else b""
+                detail = exc.read(1000 + len(key))
+            if key:
+                detail = detail.replace(key, b"[redacted]")
+            detail = detail[:1000].decode("utf-8", errors="replace")
             raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise RuntimeError(f"LLM request failed: {exc}") from exc

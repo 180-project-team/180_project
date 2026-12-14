@@ -66,9 +66,18 @@ class SkimSearchAdapter(SubprocessJSONLAdapter):
         with self._startup_lock:
             super().start()
 
+    def stop(self) -> None:
+        super().stop()
+        self._broken = False
+
     def ask(self, question: str) -> dict[str, Any]:
         # A late reply after a timeout belongs to the old worker.
-        if self._broken and self.process is not None:
+        if self._broken or (self.process is not None and self.process.poll() is not None):
             self.stop()
-            self.start()
+            try:
+                self.start()
+            except Exception:
+                # Startup cleanup removed the process. Retry on the next question only.
+                self._broken = True
+                raise
         return super().ask(question)
