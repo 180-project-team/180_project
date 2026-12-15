@@ -11,8 +11,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from app.diagnostics import DiagnosisBatchResult, diagnose
-from app.runner import AgentRunner, CallableAdapter
+from app.modules.diagnostics import DiagnosisBatchResult, diagnose
+from app.modules.runner import AgentRunner, CallableAdapter
 
 
 class DemoAgent:

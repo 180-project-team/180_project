@@ -6,8 +6,8 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app.diagnostics import diagnose, diagnose_run
-from app.prompt_optimizer.diagnostic_report import load_diagnosis_reports
+from app.modules.diagnostics import diagnose, diagnose_run
+from app.modules.optimizer.diagnostic_report import load_diagnosis_reports
 
 
 class DiagnosticReportReaderTests(unittest.TestCase):

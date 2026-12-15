@@ -7,7 +7,7 @@ Diagnostics. Результат содержит точный patch для ис�
 ## Публичный интерфейс
 
 ```python
-from app.prompt_optimizer import PromptOptimizer
+from app.modules.optimizer import PromptOptimizer
 
 # llm_service — общий запущенный LLMService, которым владеет оркестратор.
 optimizer = PromptOptimizer(llm_service)
@@ -95,7 +95,7 @@ LLM-клиент передаётся при создании сервиса. В
 
 ## Расположение кода
 
-| Файл в `app/prompt_optimizer/` | Назначение |
+| Файл в `app/modules/optimizer/` | Назначение |
 | --- | --- |
 | `service.py` | Файловый интерфейс с тремя аргументами и публикация результатов |
 | `diagnostic_report.py` | Чтение общего отчёта и выбор PROMPT-гипотез |
@@ -104,9 +104,6 @@ LLM-клиент передаётся при создании сервиса. В
 | `__main__.py` | Самостоятельный CLI |
 | `optimizer.py`, `models.py`, `generator.py`, `renderer.py` | Совместимость с API prompt-компонентов |
 | `policy.py`, `evaluation_report.py` | Проверки prompt-компонентов и необязательное сравнение готовых оценок |
-
-Это фактическая текущая структура. Перенос в `api/app/modules/optimizer/`
-относится к общей будущей реорганизации из `PROJECT_STRUCTURE.md`.
 
 ## Проверки
 

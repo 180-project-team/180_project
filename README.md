@@ -107,7 +107,7 @@ uv run --locked python -m examples.run_pipeline ~/Downloads/2wiki_checkpoint4.zi
 рядом с отчётом. На четырёх вопросах можно проверить работу модулей, для вывода
 о качестве потребуется отдельная проверочная выборка.
 
-Из Python можно вызвать `app.orchestrator.optimization_pipeline.run_pipeline(llm,
+Из Python можно вызвать `app.modules.optimization_pipeline.run_pipeline(llm,
 config=config, work_dir=work_dir)`. Передайте запущенный `LLMService`,
 `ExperimentConfig` и отдельную рабочую папку. Для фиксированного числа попыток
 нужен положительный прирост метрики. В режиме `auto` прирост должен достигать
@@ -153,7 +153,7 @@ uv run --locked python -m examples.run_pipeline ~/Downloads/2wiki_checkpoint4.zi
 
 #### Как выполняется одна версия
 
-1. [Пул потоков](app/orchestrator/batching.py) запускает до
+1. [Пул потоков](app/modules/orchestrator/batching.py) запускает до
    `min(max_workers, число батчей)` задач. Освободившийся поток может взять
    следующий батч. Внутри батча этапы идут по порядку, без ожидания остальных
    батчей. Для baseline это Runner → Evaluator → Diagnostics, для кандидата
@@ -162,10 +162,10 @@ uv run --locked python -m examples.run_pipeline ~/Downloads/2wiki_checkpoint4.zi
    и каталог с подкаталогами этапов. Например, результаты первых батчей
    записываются в `baseline/batches/batch_001/` и `iteration_001/batches/batch_001/`.
    Потоки используют общий снимок входов, код текущей версии, сервис LLM
-   и индекс. В рамках одного оркестратора [адаптер Skim](app/runner/adapters/skim.py)
+   и индекс. В рамках одного оркестратора [адаптер Skim](app/modules/runner/adapters/skim.py)
    запускает и перезапускает процессы по одному, дожидаясь готовности индекса.
    После этого процессы отвечают на вопросы параллельно.
-3. После завершения всех батчей [оркестратор](app/orchestrator/orchestrator.py)
+3. После завершения всех батчей [оркестратор](app/modules/orchestrator/orchestrator.py)
    проверяет номера батчей, ID, тексты вопросов и согласованность статусов.
    Он восстанавливает порядок выборки и публикует общие отчёты в каталогах
    `runner/`, `evaluator/` и для baseline в `diagnostics/` на уровне версии.
@@ -239,7 +239,7 @@ Diagnostics отметила проблемы в 93 ответах baseline. У 
 Модуль Diagnostics читает JSONL Runner и Evaluator через `diagnose_run()`.
 Он сохраняет наблюдаемые нарушения, свидетельства и гипотезы для проверки
 в `diagnoses.jsonl` и `summary.json`. Оркестратор передаёт отчёты
-оптимизатору. [Контракты и примеры Diagnostics](app/diagnostics/README.md)
+оптимизатору. [Контракты и примеры Diagnostics](app/modules/diagnostics/README.md)
 
 Оптимизатор L1 принимает путь к готовой диагностике, каталог вывода и обычную
 строку с кодом и структурой агента. Общий LLM-клиент передаётся извне.

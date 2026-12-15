@@ -1,6 +1,6 @@
 # Архитектура Diagnostics
 
-[Публичный API, форматы файлов и воспроизводимые примеры](../app/diagnostics/README.md)
+[Публичный API, форматы файлов и воспроизводимые примеры](../app/modules/diagnostics/README.md)
 описаны в README модуля.
 
 ## Место в конвейере

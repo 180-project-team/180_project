@@ -23,7 +23,7 @@ entry point runs this same demo.
 ## Use your running model
 
 ```shell
-uv run --locked --python 3.12 python -m app.prompt_optimizer \
+uv run --locked --python 3.12 python -m app.modules.optimizer \
   --diagnosis path/to/diagnoses.jsonl \
   --output-dir runs/prompt_candidate \
   --agent-code-file path/to/agent_snapshot.txt \
@@ -37,7 +37,7 @@ unless another environment variable is selected with `--api-key-env`.
 ## Use the orchestrator's shared client
 
 ```python
-from app.prompt_optimizer import PromptOptimizer
+from app.modules.optimizer import PromptOptimizer
 
 result = PromptOptimizer(llm_service).optimize(diagnosis_path, output_dir, agent_code)
 ```

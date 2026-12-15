@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from app.prompt_optimizer.source_generator import LLMSourcePatchGenerator
+from app.modules.optimizer.source_generator import LLMSourcePatchGenerator
 
 
 class BatchingTests(unittest.TestCase):
@@ -44,10 +44,10 @@ class BatchingTests(unittest.TestCase):
         )
 
         with patch(
-            "app.prompt_optimizer.source_generator.skim_prompt",
+            "app.modules.optimizer.source_generator.skim_prompt",
             return_value="Test prompt",
         ), patch(
-            "app.prompt_optimizer.source_generator.editable_rules",
+            "app.modules.optimizer.source_generator.editable_rules",
             return_value=["- Check the evidence."],
         ):
             generator.generate("agent source", self.reports)

@@ -4,9 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.evaluator import Evaluator
-from app.evaluator.metrics import METRIC_NAMES
-from app.llm import LLMService
+from app.modules.evaluator import Evaluator
+from app.modules.evaluator.metrics import METRIC_NAMES
+from app.common.llm import LLMService
 
 
 class EvaluationProgressTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class EvaluationProgressTests(unittest.TestCase):
 
     def test_timeout_remains_null_and_only_missing_score_is_retried(self):
         self.scores[1].side_effect = TimeoutError("slow judge")
-        with self.assertLogs("app.evaluator.metrics", level="ERROR"):
+        with self.assertLogs("app.modules.evaluator.metrics", level="ERROR"):
             self.evaluate()
         result = json.loads((self.root / "results.jsonl").read_text())
         self.assertIsNone(result["fact_precision"])

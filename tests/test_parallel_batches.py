@@ -10,10 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.orchestrator.batching import split_batches
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.orchestrator import Orchestrator
-from app.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
+from app.modules.orchestrator.batching import split_batches
+from app.modules.orchestrator.models import ExperimentConfig
+from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
 from examples import run_pipeline as cli
 
 

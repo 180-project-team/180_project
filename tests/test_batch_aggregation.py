@@ -11,13 +11,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.diagnostics import diagnose, diagnose_run, load_diagnostic_cases
-from app.evaluator import Evaluator, compare_evaluations
-from app.evaluator.metrics import METRIC_NAMES
-from app.evaluator.report import write_evaluation_report
-from app.llm import LLMService
-from app.orchestrator.batching import BatchResult, merge_batch_results, run_batches, split_batches
-from app.prompt_optimizer.diagnostic_report import load_diagnosis_reports
+from app.modules.diagnostics import diagnose, diagnose_run, load_diagnostic_cases
+from app.modules.evaluator import Evaluator, compare_evaluations
+from app.modules.evaluator.metrics import METRIC_NAMES
+from app.modules.evaluator.report import write_evaluation_report
+from app.common.llm import LLMService
+from app.modules.orchestrator.batching import BatchResult, merge_batch_results, run_batches, split_batches
+from app.modules.optimizer.diagnostic_report import load_diagnosis_reports
 
 
 def write_rows(path, rows):
@@ -129,7 +129,7 @@ class AggregationTests(unittest.TestCase):
         self.assertEqual(self.local_files(), local)
 
     def test_global_diagnosis_patterns_evidence_and_optimizer_input(self):
-        with patch("app.diagnostics.artifacts.diagnose", side_effect=AssertionError("repeated diagnosis")):
+        with patch("app.modules.diagnostics.artifacts.diagnose", side_effect=AssertionError("repeated diagnosis")):
             merged = self.merge(self.results[::-1])
         cases = load_diagnostic_cases(merged.runner_results_path, merged.evaluation_results_path)
         expected = diagnose(cases, run_id="run", version_id="baseline")
@@ -273,7 +273,7 @@ class AggregationTests(unittest.TestCase):
 
     def test_write_and_publish_failures_leave_no_partial_reports(self):
         before = self.local_files()
-        with patch("app.orchestrator.batching.write_diagnosis_result", side_effect=OSError("write failed")), \
+        with patch("app.modules.orchestrator.batching.write_diagnosis_result", side_effect=OSError("write failed")), \
                 self.assertRaisesRegex(OSError, "write failed"):
             self.merge()
         self.assert_unpublished()

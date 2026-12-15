@@ -10,11 +10,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import create_autospec, patch
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     DiagnosisBatchResult, DiagnosisStatus, FailureType, SignalLevel, diagnose, diagnose_run, load_diagnostic_cases,
 )
-from app.llm import LLMService
-from app.runner import AgentRunner, CallableAdapter
+from app.common.llm import LLMService
+from app.modules.runner import AgentRunner, CallableAdapter
 from examples.diagnose_runner import run_example
 from examples.orchestrator_demo import ExampleOrchestrator
 
@@ -55,7 +55,7 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
         self.run_dir = self.enterContext(TemporaryDirectory())
 
     def test_evaluator_requires_one_runner_result_per_selected_question(self):
-        from app.evaluator import Evaluator
+        from app.modules.evaluator import Evaluator
 
         root = Path(self.run_dir)
         runner_path = root / "runner.jsonl"
@@ -77,14 +77,14 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
         self.assertIsNone(row["fact_recall"])
 
     def test_blank_reference_answer_is_rejected_even_when_facts_exist(self):
-        from app.evaluator.evaluator import _index_evaluation_dataset
+        from app.modules.evaluator.evaluator import _index_evaluation_dataset
 
         item = {"id": "q1", "question": "Who directed it?", "reference_answer": " ", "reference_facts": _FACTS}
         with self.assertRaisesRegex(ValueError, "reference_answer"):
             _index_evaluation_dataset([item])
 
     def test_only_reference_based_metrics_receive_the_expanded_answer(self):
-        from app.evaluator import Evaluator
+        from app.modules.evaluator import Evaluator
 
         root = Path(self.run_dir)
         runner_path = root / "runner.jsonl"
@@ -170,7 +170,7 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
         from ragas import _analytics
         from ragas.llms import InstructorLLM
 
-        from app.evaluator import Evaluator
+        from app.modules.evaluator import Evaluator
 
         root = Path(self.run_dir).resolve()
         self.enterContext(patch.object(_analytics, "user_data_dir", return_value=str(root / "ragas")))
@@ -228,7 +228,7 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
             ExampleOrchestrator(runner).execute(questions, root, results_path=runner_path)
             original_runner = runner_path.read_bytes()
             with patch.object(InstructorLLM, "agenerate", autospec=True, side_effect=generate_judgment) as judge:
-                with self.assertLogs("app.evaluator.metrics", level="ERROR") as logs:
+                with self.assertLogs("app.modules.evaluator.metrics", level="ERROR") as logs:
                     evaluator.evaluate(evaluation_dataset=dataset, run_results_path=runner_path, output_dir=evaluator_dir)
             original_evaluation = evaluation_path.read_bytes()
             local = diagnose_run(run_results_path=runner_path, evaluation_results_path=evaluation_path,

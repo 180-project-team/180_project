@@ -5,7 +5,7 @@ import json
 import unittest
 from dataclasses import asdict
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     Confidence, EvidenceRef, FailureType, SignalLevel, TraceEvent,
     TraceEventType, check_rules, normalize_trace,
 )

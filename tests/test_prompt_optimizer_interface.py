@@ -10,10 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.diagnostics import diagnose
-from app.prompt_optimizer import PromptOptimizer, SourcePromptPatch
-from app.prompt_optimizer.__main__ import main as cli_main
-from app.prompt_optimizer.models import digest
+from app.modules.diagnostics import diagnose
+from app.modules.optimizer import PromptOptimizer, SourcePromptPatch
+from app.modules.optimizer.__main__ import main as cli_main
+from app.modules.optimizer.models import digest
 
 
 BEFORE = 'SYSTEM_PROMPT = "Answer {question}."'
@@ -233,7 +233,7 @@ class FileInterfaceTests(unittest.TestCase):
         code_file.write_text(AGENT_CODE, encoding="utf-8")
         for code_args in (["--agent-code", AGENT_CODE], ["--agent-code-file", str(code_file)]):
             with self.subTest(code_args=code_args), patch(
-                "app.prompt_optimizer.__main__.import_object", return_value=lambda: FixedGenerator(),
+                "app.modules.optimizer.__main__.import_object", return_value=lambda: FixedGenerator(),
             ), redirect_stdout(io.StringIO()):
                 self.assertEqual(cli_main([
                     "--diagnosis", str(self.source), "--output-dir", str(self.output),

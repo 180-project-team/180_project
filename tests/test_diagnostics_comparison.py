@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import create_autospec
 
-from app.diagnostics import LLMClassifier
-from app.llm import LLMService
+from app.modules.diagnostics import LLMClassifier
+from app.common.llm import LLMService
 from examples.compare_skim_diagnostics import compare
 
 

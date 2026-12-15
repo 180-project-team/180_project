@@ -1,0 +1,2 @@
+from app.modules.evaluator.patches.factual_correctness import FactualCorrectnessPatched
+from app.modules.evaluator.patches.faithfulness import FaithfulnessPatched

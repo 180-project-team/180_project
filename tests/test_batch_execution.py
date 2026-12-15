@@ -15,16 +15,16 @@ import httpx
 from openai import OpenAI
 from ragas.llms import InstructorLLM
 
-from app.diagnostics import diagnose_run
-from app.evaluator import Evaluator
-from app.evaluator.metrics import METRIC_NAMES, RagasMetrics
-from app.evaluator.ragas_llm import create_ragas_llm
-from app.llm import LLMService
-from app.orchestrator.batching import BatchResult, run_batches
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.orchestrator import Orchestrator
-from app.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
-from app.runner import AgentRunner, SkimSearchAdapter
+from app.modules.diagnostics import diagnose_run
+from app.modules.evaluator import Evaluator
+from app.modules.evaluator.metrics import METRIC_NAMES, RagasMetrics
+from app.modules.evaluator.ragas_llm import create_ragas_llm
+from app.common.llm import LLMService
+from app.modules.orchestrator.batching import BatchResult, run_batches
+from app.modules.orchestrator.models import ExperimentConfig
+from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
+from app.modules.runner import AgentRunner, SkimSearchAdapter
 
 
 def read_rows(path):
@@ -51,7 +51,7 @@ class SchedulingTests(unittest.TestCase):
                         active -= 1
                     return BatchResult(number, Path("runner"), Path("evaluator"), None)
 
-                with patch("app.orchestrator.batching.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool:
+                with patch("app.modules.orchestrator.batching.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool:
                     results = run_batches([[{"id": i}] for i in range(count)],
                                           max_workers=limit, process_batch=process)
                 self.assertEqual(pool.call_args.kwargs["max_workers"], workers)
@@ -173,7 +173,7 @@ class ExecutionTests(unittest.TestCase):
 
         with patch.object(AgentRunner, "run", run), patch.object(SkimSearchAdapter, "ask", ask), \
                 patch.object(RagasMetrics, "calculate", score), \
-                patch("app.orchestrator.orchestrator.diagnose_run", diagnose), \
+                patch("app.modules.orchestrator.orchestrator.diagnose_run", diagnose), \
                 patch.object(self.orch, "_save_state") as save, \
                 patch.object(self.llm, "start") as start, patch.object(self.llm, "stop") as stop:
             results = self.run_local()
@@ -226,7 +226,7 @@ class ExecutionTests(unittest.TestCase):
             }[response_model.__name__]
             return response_model.model_validate(payload)
 
-        with patch("app.evaluator.ragas_llm.OpenAI", track_client), \
+        with patch("app.modules.evaluator.ragas_llm.OpenAI", track_client), \
                 patch.object(InstructorLLM, "_generate_sync", generate):
             results = self.run_local(diagnostics=False)
         self.assertEqual(len(set(clients)), 2)
@@ -273,7 +273,7 @@ class ExecutionTests(unittest.TestCase):
                     user_input=question, retrieved_contexts=["A"], reference="A",
                 ).value
 
-        with patch("app.evaluator.ragas_llm.OpenAI", client), ThreadPoolExecutor(2) as pool:
+        with patch("app.modules.evaluator.ragas_llm.OpenAI", client), ThreadPoolExecutor(2) as pool:
             self.assertEqual(list(pool.map(score, ["case-one", "case-two"])), [1, 1])
         self.assertFalse(gate.broken)
         self.assertEqual(set(requests), {429, 503})
@@ -397,8 +397,8 @@ class ExecutionTests(unittest.TestCase):
         with patch.object(SkimSearchAdapter, "start", flaky_start), \
                 patch.object(Evaluator, "evaluate", flaky_evaluation), \
                 patch.object(RagasMetrics, "calculate", return_value=dict.fromkeys(METRIC_NAMES, 1)) as score, \
-                patch("app.orchestrator.orchestrator.diagnose_run", side_effect=flaky_diagnose) as diagnostic, \
-                self.assertLogs("app.orchestrator", "WARNING"):
+                patch("app.modules.orchestrator.orchestrator.diagnose_run", side_effect=flaky_diagnose) as diagnostic, \
+                self.assertLogs("app.modules.orchestrator", "WARNING"):
             result, = self.run_local()
         self.assertEqual(len(processes), 2)
         self.assertTrue(all(proc.poll() is not None for proc in processes))
@@ -450,11 +450,11 @@ class ExecutionTests(unittest.TestCase):
             clients.append(OpenAI(**kwargs))
             return clients[-1]
 
-        with patch("app.evaluator.ragas_llm.OpenAI", client), \
+        with patch("app.modules.evaluator.ragas_llm.OpenAI", client), \
                 patch.object(Evaluator, "evaluate", side_effect=RuntimeError("failed")), \
                 patch.object(self.orch, "_run_agent", wraps=self.orch._run_agent) as runner, \
-                patch("app.orchestrator.orchestrator.diagnose_run") as diagnostic, \
-                self.assertLogs("app.orchestrator", "WARNING"), \
+                patch("app.modules.orchestrator.orchestrator.diagnose_run") as diagnostic, \
+                self.assertLogs("app.modules.orchestrator", "WARNING"), \
                 self.assertRaisesRegex(RuntimeError, "batch_001/evaluator"):
             self.run_local()
         self.assertEqual(runner.call_count, 1)

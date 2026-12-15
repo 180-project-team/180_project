@@ -2,7 +2,7 @@
 
 import unittest
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     DiagnosisStatus, EvidenceRef, FailureType, QualityThresholds, SignalLevel,
     diagnose, diagnose_case, normalize_trace,
 )

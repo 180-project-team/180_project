@@ -7,9 +7,9 @@
 ## Вызов из оркестратора
 
 ```python
-from app.prompt_optimizer import PromptOptimizer
+from app.modules.optimizer import PromptOptimizer
 
-# Оркестратор создал и запустил общий app.llm.LLMService.
+# Оркестратор создал и запустил общий app.common.llm.LLMService.
 optimizer = PromptOptimizer(llm_service)
 result = optimizer.optimize(
     diagnosis_path="runs/v1/diagnostics/diagnoses.jsonl",
@@ -104,7 +104,7 @@ Snapshot привязывается к patch через SHA-256, чтобы не
 ## CLI
 
 ```shell
-uv run --locked --python 3.12 python -m app.prompt_optimizer \
+uv run --locked --python 3.12 python -m app.modules.optimizer \
   --diagnosis runs/v1/diagnostics/diagnoses.jsonl \
   --output-dir runs/v1/prompt_candidate \
   --agent-code-file agent_snapshot.txt \

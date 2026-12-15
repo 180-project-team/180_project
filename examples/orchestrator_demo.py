@@ -9,8 +9,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from app.llm import LLMService
-from app.runner import AgentRunner, SubprocessJSONLAdapter, load_questions
+from app.common.llm import LLMService
+from app.modules.runner import AgentRunner, SubprocessJSONLAdapter, load_questions
 
 
 class ExampleOrchestrator:
