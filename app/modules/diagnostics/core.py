@@ -7,12 +7,13 @@ import math
 from dataclasses import replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from app.common.enums import DiagnosisStatus, SuggestedScope
 from app.modules.diagnostics.aggregator import summarize
 from app.modules.diagnostics.classifier import FailureClassifier, classifier_state
 from app.modules.diagnostics.hypotheses import hypotheses_for
 from app.modules.diagnostics.entities import (
-    ClassifierAttempt, Confidence, DiagnosisBatchResult, DiagnosisReport, DiagnosisStatus,
-    DiagnosticSignal, EvidenceRef, FailureType, SignalLevel, SuggestedScope,
+    ClassifierAttempt, Confidence, DiagnosisBatchResult, DiagnosisReport,
+    DiagnosticSignal, EvidenceRef, FailureType, SignalLevel,
     TraceEvent, TraceEventType,
 )
 from app.modules.diagnostics.normalizer import normalize_trace

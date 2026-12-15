@@ -1,6 +1,7 @@
 """Stable suggestions tied to observed failure types."""
 
-from app.modules.diagnostics.entities import DiagnosticSignal, FailureType, Hypothesis, SignalLevel, SuggestedScope
+from app.common.enums import SuggestedScope
+from app.modules.diagnostics.entities import DiagnosticSignal, FailureType, Hypothesis, SignalLevel
 
 
 _CATALOG = {

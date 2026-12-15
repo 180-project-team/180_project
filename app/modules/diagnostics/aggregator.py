@@ -3,8 +3,9 @@
 from collections import Counter, defaultdict
 from typing import Sequence
 
+from app.common.enums import DiagnosisStatus
 from app.modules.diagnostics.entities import (
-    BehaviorPattern, DiagnosisReport, DiagnosisStatus, DiagnosisSummary,
+    BehaviorPattern, DiagnosisReport, DiagnosisSummary,
     FailureType, SignalLevel,
 )
 

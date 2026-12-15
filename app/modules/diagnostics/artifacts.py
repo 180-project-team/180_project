@@ -9,16 +9,14 @@ from tempfile import TemporaryDirectory
 from typing import Any, Iterator, NoReturn
 
 from app.common.llm import LLMService
+from app.common.metrics import EXECUTION_METRIC_NAMES, METRIC_NAMES
 
 from app.modules.diagnostics.classifier import LLMClassifier
 from app.modules.diagnostics.core import diagnose
 from app.modules.diagnostics.entities import DiagnosisBatchResult
-from app.modules.diagnostics.quality import QUALITY_METRICS, QualityThresholds
+from app.modules.diagnostics.quality import QualityThresholds
 
 
-_EXECUTION_METRICS = (
-    "duration_ms", "tool_calls_count", "successful_tool_calls_count", "failed_tool_calls_count",
-)
 _JOIN_FIELDS = {"case_id", "evaluation_status", "metrics", "execution_metrics"}
 
 
@@ -111,8 +109,8 @@ def load_diagnostic_cases(
         case.update(
             case_id=case_id,
             evaluation_status=evaluation["status"],
-            metrics={name: evaluation[name] for name in QUALITY_METRICS if name in evaluation},
-            execution_metrics={name: evaluation[name] for name in _EXECUTION_METRICS if name in evaluation},
+            metrics={name: evaluation[name] for name in METRIC_NAMES if name in evaluation},
+            execution_metrics={name: evaluation[name] for name in EXECUTION_METRIC_NAMES if name in evaluation},
         )
         cases.append(case)
     return cases

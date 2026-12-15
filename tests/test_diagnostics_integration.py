@@ -77,11 +77,11 @@ class DiagnosticsIntegrationTests(unittest.TestCase):
         self.assertIsNone(row["fact_recall"])
 
     def test_blank_reference_answer_is_rejected_even_when_facts_exist(self):
-        from app.modules.evaluator.evaluator import _index_evaluation_dataset
+        from app.modules.evaluator import index_evaluation_dataset
 
         item = {"id": "q1", "question": "Who directed it?", "reference_answer": " ", "reference_facts": _FACTS}
         with self.assertRaisesRegex(ValueError, "reference_answer"):
-            _index_evaluation_dataset([item])
+            index_evaluation_dataset([item])
 
     def test_only_reference_based_metrics_receive_the_expanded_answer(self):
         from app.modules.evaluator import Evaluator

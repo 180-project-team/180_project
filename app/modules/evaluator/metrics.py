@@ -8,16 +8,11 @@ from typing import Any
 
 from ragas.metrics.collections import ContextRecall
 
+from app.common.metrics import METRIC_NAMES
 from app.modules.evaluator.patches import FactualCorrectnessPatched, FaithfulnessPatched
 
 
 LOGGER = logging.getLogger(__name__)
-METRIC_NAMES = (
-    "fact_recall",
-    "fact_precision",
-    "retrieval_fact_recall",
-    "faithfulness",
-)
 
 
 def _metric_value(result: Any) -> float | None:

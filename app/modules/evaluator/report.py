@@ -6,15 +6,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from app.modules.evaluator.metrics import METRIC_NAMES
+from app.common.metrics import EXECUTION_METRIC_NAMES, METRIC_NAMES
 
-
-EXECUTION_METRIC_NAMES = (
-    "duration_ms",
-    "tool_calls_count",
-    "successful_tool_calls_count",
-    "failed_tool_calls_count",
-)
 
 RESULT_COLUMNS = (
     "id",

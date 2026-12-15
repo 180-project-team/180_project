@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from app.modules.diagnostics.entities import DiagnosisStatus, SuggestedScope
+from app.common.enums import DiagnosisStatus, SuggestedScope
 
 
 def prompt_hypotheses(

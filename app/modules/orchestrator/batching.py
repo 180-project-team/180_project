@@ -10,11 +10,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from app.common.metrics import METRIC_NAMES
 from app.modules.diagnostics import DiagnosisBatchResult, DiagnosisReport
 from app.modules.diagnostics.aggregator import summarize
 from app.modules.diagnostics.artifacts import index_artifact_rows, write_diagnosis_result
-from app.modules.evaluator.evaluator import _index_evaluation_dataset
-from app.modules.evaluator.metrics import METRIC_NAMES
+from app.modules.evaluator import index_evaluation_dataset
 from app.modules.evaluator.progress import EvaluationProgress
 from app.modules.evaluator.report import write_evaluation_report
 
@@ -137,7 +137,7 @@ def merge_batch_results(
     """Validate all local artifacts against the frozen batches before publishing."""
     if not batches or not all(batches):
         raise ValueError("Ожидались непустые батчи зафиксированной выборки")
-    dataset = _index_evaluation_dataset(chain.from_iterable(batches))
+    dataset = index_evaluation_dataset(chain.from_iterable(batches))
     by_batch = {}
     for result in results:
         number = result.batch_id

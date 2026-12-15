@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+from app.common.metrics import METRIC_NAMES
 from app.modules.evaluator.comparison import Comparison
-from app.modules.evaluator.metrics import METRIC_NAMES
 
 
 @dataclass

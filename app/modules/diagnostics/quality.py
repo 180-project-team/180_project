@@ -5,10 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from app.common.metrics import METRIC_NAMES as QUALITY_METRICS
 from app.modules.diagnostics.entities import Confidence, DiagnosticSignal, EvidenceRef, FailureType, SignalLevel
-
-
-QUALITY_METRICS = ("fact_recall", "fact_precision", "retrieval_fact_recall", "faithfulness")
 
 
 def is_quality_score(value: Any) -> bool:

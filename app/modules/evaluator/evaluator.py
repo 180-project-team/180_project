@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from app.common.llm import LLMService
+from app.common.metrics import METRIC_NAMES
 
-from app.modules.evaluator.metrics import METRIC_NAMES, RagasMetrics
+from app.modules.evaluator.metrics import RagasMetrics
 from app.modules.evaluator.progress import EvaluationProgress
 from app.modules.evaluator.ragas_llm import create_ragas_llm
 from app.modules.evaluator.report import write_evaluation_report
@@ -33,7 +34,7 @@ def _answer_as_text(answer: Any) -> str:
     return "" if answer is None else str(answer).strip()
 
 
-def _index_evaluation_dataset(
+def index_evaluation_dataset(
     evaluation_dataset: Iterable[Mapping[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     indexed: dict[str, dict[str, Any]] = {}
@@ -112,7 +113,7 @@ class Evaluator:
         if not results_path.is_file():
             raise FileNotFoundError(results_path)
 
-        dataset_by_id = _index_evaluation_dataset(evaluation_dataset)
+        dataset_by_id = index_evaluation_dataset(evaluation_dataset)
         progress = None
         if self._save_progress:
             progress = EvaluationProgress(

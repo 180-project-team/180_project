@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
+from app.common.metrics import METRIC_NAMES
 from app.modules.evaluator.evaluator import _read_jsonl
-from app.modules.evaluator.metrics import METRIC_NAMES
 
 
 @dataclass(frozen=True)

@@ -5,12 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-
-class DiagnosisStatus(str, Enum):
-    FAILURE_FOUND = "FAILURE_FOUND"
-    NO_FAILURE_DETECTED = "NO_FAILURE_DETECTED"
-    INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
-    DIAGNOSTIC_ERROR = "DIAGNOSTIC_ERROR"
+from app.common.enums import DiagnosisStatus, SuggestedScope
 
 
 class FailureType(str, Enum):
@@ -25,13 +20,6 @@ class FailureType(str, Enum):
     PREMATURE_STOP = "PREMATURE_STOP"
     INEFFICIENT_LOOP = "INEFFICIENT_LOOP"
     OUTPUT_FORMAT_ERROR = "OUTPUT_FORMAT_ERROR"
-    UNKNOWN = "UNKNOWN"
-
-
-class SuggestedScope(str, Enum):
-    PROMPT = "PROMPT"
-    STRUCTURAL = "STRUCTURAL"
-    CODE = "CODE"
     UNKNOWN = "UNKNOWN"
 
 
