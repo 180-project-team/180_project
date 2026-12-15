@@ -9,7 +9,7 @@ from textwrap import dedent
 from unittest.mock import patch
 
 from app.common.llm import LLMService
-from app.modules.orchestrator.models import ExperimentConfig
+from app.modules.orchestrator.entities import ExperimentConfig
 from app.modules.optimization_pipeline import run_pipeline
 from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, build_agent_code
 from app.modules.optimizer import PromptOptimizer, SourcePromptPatch
@@ -166,14 +166,14 @@ class PipelineTests(unittest.TestCase):
             if len(versions) == 1:
                 raise RuntimeError("interrupted")
 
-        with patch("app.modules.orchestrator.orchestrator.apply_patch", flaky_apply), self.assertLogs("app.modules.orchestrator"):
+        with patch("app.modules.orchestrator.service.apply_patch", flaky_apply), self.assertLogs("app.modules.orchestrator"):
             state = self.run_experiment()
         self.assertEqual(len(set(versions)), 2)
         self.assertTrue(state.iterations[0].accepted)
         self.assertEqual(self.calls, 1)
 
     def test_silent_patch_skip_fails_without_export(self):
-        with patch("app.modules.orchestrator.orchestrator.apply_patch") as apply, self.assertLogs("app.modules.orchestrator"):
+        with patch("app.modules.orchestrator.service.apply_patch") as apply, self.assertLogs("app.modules.orchestrator"):
             with self.assertRaisesRegex(RuntimeError, "не совпадает"):
                 self.run_experiment()
         self.assertEqual(apply.call_count, 3)
@@ -222,7 +222,7 @@ class PipelineTests(unittest.TestCase):
         index = source / "skim_indexes"
         index.mkdir()
         (index / "marker").write_text("frozen")
-        from app.modules.orchestrator.orchestrator import Orchestrator
+        from app.modules.orchestrator.service import Orchestrator
         original = Orchestrator._run_agent
         with patch.object(Orchestrator, "_run_agent", autospec=True, side_effect=original) as run:
             replay = run_pipeline(

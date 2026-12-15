@@ -18,7 +18,7 @@ from app.modules.diagnostics.artifacts import write_diagnosis_result
 from app.modules.evaluator import Evaluator, compare_evaluations
 from app.common.llm import LLMService
 from app.modules.orchestrator.batching import BatchResult, merge_batch_results, run_batches, split_batches
-from app.modules.orchestrator.models import (
+from app.modules.orchestrator.entities import (
     BaselineState,
     ExperimentConfig,
     ExperimentState,

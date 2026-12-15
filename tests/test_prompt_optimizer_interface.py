@@ -13,7 +13,7 @@ from unittest.mock import patch
 from app.modules.diagnostics import diagnose
 from app.modules.optimizer import PromptOptimizer, SourcePromptPatch
 from app.modules.optimizer.__main__ import main as cli_main
-from app.modules.optimizer.models import digest
+from app.modules.optimizer.entities import digest
 
 
 BEFORE = 'SYSTEM_PROMPT = "Answer {question}."'

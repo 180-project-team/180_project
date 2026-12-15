@@ -11,7 +11,7 @@ import tokenize
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from app.modules.optimizer.models import digest
+from app.modules.optimizer.entities import digest
 from app.modules.optimizer.skim import skim_prompt, validate_rule
 
 _TEXT_NAME = re.compile(r"(?:^|_)(?:prompts?|instructions?|template|description|system_message|developer_message)(?:_|$)", re.I)

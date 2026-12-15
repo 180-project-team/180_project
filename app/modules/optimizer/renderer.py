@@ -7,7 +7,7 @@ import string
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from app.modules.optimizer.models import PromptState, digest
+from app.modules.optimizer.entities import PromptState, digest
 
 
 def placeholders(template: str) -> set[str]:

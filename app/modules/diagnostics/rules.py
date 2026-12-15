@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Callable, Mapping, Sequence
 
-from app.modules.diagnostics.models import (
+from app.modules.diagnostics.entities import (
     Confidence, DiagnosticSignal, EvidenceRef, FailureType, SignalLevel,
     TraceEvent, TraceEventType,
 )

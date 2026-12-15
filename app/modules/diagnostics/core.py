@@ -10,7 +10,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from app.modules.diagnostics.aggregator import summarize
 from app.modules.diagnostics.classifier import FailureClassifier, classifier_state
 from app.modules.diagnostics.hypotheses import hypotheses_for
-from app.modules.diagnostics.models import (
+from app.modules.diagnostics.entities import (
     ClassifierAttempt, Confidence, DiagnosisBatchResult, DiagnosisReport, DiagnosisStatus,
     DiagnosticSignal, EvidenceRef, FailureType, SignalLevel, SuggestedScope,
     TraceEvent, TraceEventType,

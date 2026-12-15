@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from app.modules.optimizer.evaluation_report import EvaluationReport
-from app.modules.optimizer.models import PromptComponent, PromptPatch, PromptState, digest
+from app.modules.optimizer.entities import PromptComponent, PromptPatch, PromptState, digest
 from app.modules.optimizer.renderer import PromptRenderer, placeholders
 
 _RULE_RE = re.compile(r"^\s*- \[([A-Za-z0-9_.-]+)\] (.*)$")

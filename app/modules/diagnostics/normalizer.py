@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from app.modules.diagnostics.models import EvidenceRef, TraceEvent, TraceEventType
+from app.modules.diagnostics.entities import EvidenceRef, TraceEvent, TraceEventType
 
 
 _SEARCH_ACTIONS = {

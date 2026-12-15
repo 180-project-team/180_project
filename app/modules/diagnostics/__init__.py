@@ -6,7 +6,7 @@ from app.modules.diagnostics.classifier import Classification, FailureClassifier
 from app.modules.diagnostics.normalizer import normalize_trace
 from app.modules.diagnostics.quality import QualityThresholds
 from app.modules.diagnostics.rules import check_rules
-from app.modules.diagnostics.models import (
+from app.modules.diagnostics.entities import (
     Confidence, DiagnosisBatchResult, DiagnosisReport, DiagnosisStatus,
     EvidenceRef, FailureType, SuggestedScope, TraceEvent, TraceEventType,
     DiagnosticSignal, SignalLevel,

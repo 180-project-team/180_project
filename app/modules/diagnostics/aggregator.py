@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from typing import Sequence
 
-from app.modules.diagnostics.models import (
+from app.modules.diagnostics.entities import (
     BehaviorPattern, DiagnosisReport, DiagnosisStatus, DiagnosisSummary,
     FailureType, SignalLevel,
 )

@@ -12,7 +12,7 @@ from app.common.llm import LLMService
 
 from app.modules.diagnostics.classifier import LLMClassifier
 from app.modules.diagnostics.core import diagnose
-from app.modules.diagnostics.models import DiagnosisBatchResult
+from app.modules.diagnostics.entities import DiagnosisBatchResult
 from app.modules.diagnostics.quality import QUALITY_METRICS, QualityThresholds
 
 

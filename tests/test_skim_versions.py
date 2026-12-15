@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 from textwrap import dedent
 
 from app.common.llm import LLMService
-from app.modules.orchestrator.models import ExperimentConfig
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.orchestrator.service import Orchestrator
 from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, copy_agent
 
 

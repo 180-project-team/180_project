@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from app.modules.diagnostics.models import Confidence, DiagnosticSignal, EvidenceRef, FailureType, SignalLevel
+from app.modules.diagnostics.entities import Confidence, DiagnosticSignal, EvidenceRef, FailureType, SignalLevel
 
 
 QUALITY_METRICS = ("fact_recall", "fact_precision", "retrieval_fact_recall", "faithfulness")

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from app.modules.optimizer.diagnostic_report import load_diagnosis_reports, prompt_hypotheses
-from app.modules.optimizer.models import digest
+from app.modules.optimizer.entities import digest
 from app.modules.optimizer.skim import prompt_diff, skim_prompt
 from app.modules.optimizer.source_generator import LLMSourcePatchGenerator, SourcePatchGenerator
 from app.modules.optimizer.source_patch import SourcePromptPatch

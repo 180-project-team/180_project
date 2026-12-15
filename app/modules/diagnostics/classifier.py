@@ -10,7 +10,7 @@ from typing import Any, Mapping, Protocol, Sequence
 from app.common.llm import LLMService
 
 from app.modules.diagnostics.hypotheses import hypotheses_for
-from app.modules.diagnostics.models import DiagnosticSignal, FailureType, TraceEvent, TraceEventType
+from app.modules.diagnostics.entities import DiagnosticSignal, FailureType, TraceEvent, TraceEventType
 from app.modules.diagnostics.quality import QUALITY_METRICS, is_quality_score
 
 _INSTRUCTIONS = (

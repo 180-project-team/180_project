@@ -20,9 +20,9 @@ from openai import OpenAI
 from app.modules.diagnostics import diagnose_run
 from app.modules.evaluator.metrics import ContextRecall, FactualCorrectnessPatched, FaithfulnessPatched
 from app.common.llm import LLMService
-from app.modules.orchestrator.models import ExperimentConfig
+from app.modules.orchestrator.entities import ExperimentConfig
 from app.modules.optimization_pipeline import run_pipeline
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.service import Orchestrator
 from app.modules.orchestrator.storage import (
     FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, prepare_outputs, write_experiment_state,
 )
@@ -31,7 +31,7 @@ from app.modules.runner import SkimSearchAdapter
 from examples import run_pipeline as cli
 
 
-MODULE = "app.modules.orchestrator.orchestrator"
+MODULE = "app.modules.orchestrator.service"
 IDS = ["z", "10", "1", "b", "3"]
 PROMPT = f"""Research locally.
 # How to work

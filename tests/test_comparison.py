@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from app.modules.evaluator import compare_evaluations
 from app.modules.evaluator.report import write_evaluation_report
-from app.modules.orchestrator.models import ExperimentConfig
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.orchestrator.service import Orchestrator
 from app.modules.orchestrator.storage import copy_agent, SKIM_PROMPT, FULL_ANSWER_RULE
 
 
@@ -95,7 +95,7 @@ class ComparisonTests(unittest.TestCase):
             return path, output_dir / "patch.json", output_dir / "prompt.patch"
 
         with patch.object(orch, "_run_agent", run), patch.object(orch, "_optimize_agent", propose), \
-                patch("app.modules.orchestrator.orchestrator.Evaluator") as evaluator:
+                patch("app.modules.orchestrator.service.Evaluator") as evaluator:
             evaluator.return_value.evaluate.side_effect = evaluate
             state = orch.run()
         self.assertEqual([it.accepted for it in state.iterations], [True, False, False])

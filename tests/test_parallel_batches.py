@@ -11,8 +11,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from app.modules.orchestrator.batching import split_batches
-from app.modules.orchestrator.models import ExperimentConfig
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.orchestrator.service import Orchestrator
 from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
 from examples import run_pipeline as cli
 

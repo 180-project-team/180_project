@@ -165,7 +165,7 @@ uv run --locked python -m examples.run_pipeline ~/Downloads/2wiki_checkpoint4.zi
    и индекс. В рамках одного оркестратора [адаптер Skim](app/modules/runner/adapters/skim.py)
    запускает и перезапускает процессы по одному, дожидаясь готовности индекса.
    После этого процессы отвечают на вопросы параллельно.
-3. После завершения всех батчей [оркестратор](app/modules/orchestrator/orchestrator.py)
+3. После завершения всех батчей [оркестратор](app/modules/orchestrator/service.py)
    проверяет номера батчей, ID, тексты вопросов и согласованность статусов.
    Он восстанавливает порядок выборки и публикует общие отчёты в каталогах
    `runner/`, `evaluator/` и для baseline в `diagnostics/` на уровне версии.

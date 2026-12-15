@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING, Any
 
 from app.modules.optimizer.diagnostic_report import prompt_hypotheses
 from app.modules.optimizer.generator import PromptModelPort
-from app.modules.optimizer.models import PromptLesson, PromptPatch, PromptState
+from app.modules.optimizer.entities import PromptLesson, PromptPatch, PromptState
 from app.modules.optimizer.policy import PromptGuard
 
 if TYPE_CHECKING:
-    from app.modules.diagnostics.models import DiagnosisReport
+    from app.modules.diagnostics import DiagnosisReport
 
 
 def propose_candidate(

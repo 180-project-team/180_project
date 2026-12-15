@@ -13,7 +13,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 from app.common.llm import LLMService
-from app.modules.orchestrator.models import ExperimentConfig
+from app.modules.orchestrator import ExperimentConfig
 from app.modules.optimization_pipeline import PROJECT_ROOT, run_pipeline
 
 

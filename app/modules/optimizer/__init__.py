@@ -3,7 +3,7 @@
 from app.modules.optimizer.diagnostic_report import load_diagnosis_reports, prompt_hypotheses
 from app.modules.optimizer.evaluation_report import EvaluationReport, load_evaluation_report
 from app.modules.optimizer.generator import LLMPatchGenerator, PromptModelPort
-from app.modules.optimizer.models import PromptComponent, PromptLesson, PromptPatch, PromptState, digest
+from app.modules.optimizer.entities import PromptComponent, PromptLesson, PromptPatch, PromptState, digest
 from app.modules.optimizer.optimizer import propose_candidate
 from app.modules.optimizer.policy import PromptGuard, SelectionConfig, SelectionPolicy
 from app.modules.optimizer.renderer import PromptRenderer, RenderedPromptBundle

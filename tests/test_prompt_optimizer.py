@@ -13,7 +13,7 @@ from app.modules.optimizer import (
     load_evaluation_report, propose_candidate,
 )
 from app.modules.optimizer.evaluation_report import EvaluationItem, EvaluationReport
-from app.modules.optimizer.models import PromptLesson
+from app.modules.optimizer.entities import PromptLesson
 
 
 class FixturePromptGenerator:

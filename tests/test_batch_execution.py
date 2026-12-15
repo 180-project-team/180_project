@@ -21,8 +21,8 @@ from app.modules.evaluator.metrics import METRIC_NAMES, RagasMetrics
 from app.modules.evaluator.ragas_llm import create_ragas_llm
 from app.common.llm import LLMService
 from app.modules.orchestrator.batching import BatchResult, run_batches
-from app.modules.orchestrator.models import ExperimentConfig
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.orchestrator.service import Orchestrator
 from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT
 from app.modules.runner import AgentRunner, SkimSearchAdapter
 
@@ -173,7 +173,7 @@ class ExecutionTests(unittest.TestCase):
 
         with patch.object(AgentRunner, "run", run), patch.object(SkimSearchAdapter, "ask", ask), \
                 patch.object(RagasMetrics, "calculate", score), \
-                patch("app.modules.orchestrator.orchestrator.diagnose_run", diagnose), \
+                patch("app.modules.orchestrator.service.diagnose_run", diagnose), \
                 patch.object(self.orch, "_save_state") as save, \
                 patch.object(self.llm, "start") as start, patch.object(self.llm, "stop") as stop:
             results = self.run_local()
@@ -397,7 +397,7 @@ class ExecutionTests(unittest.TestCase):
         with patch.object(SkimSearchAdapter, "start", flaky_start), \
                 patch.object(Evaluator, "evaluate", flaky_evaluation), \
                 patch.object(RagasMetrics, "calculate", return_value=dict.fromkeys(METRIC_NAMES, 1)) as score, \
-                patch("app.modules.orchestrator.orchestrator.diagnose_run", side_effect=flaky_diagnose) as diagnostic, \
+                patch("app.modules.orchestrator.service.diagnose_run", side_effect=flaky_diagnose) as diagnostic, \
                 self.assertLogs("app.modules.orchestrator", "WARNING"):
             result, = self.run_local()
         self.assertEqual(len(processes), 2)
@@ -453,7 +453,7 @@ class ExecutionTests(unittest.TestCase):
         with patch("app.modules.evaluator.ragas_llm.OpenAI", client), \
                 patch.object(Evaluator, "evaluate", side_effect=RuntimeError("failed")), \
                 patch.object(self.orch, "_run_agent", wraps=self.orch._run_agent) as runner, \
-                patch("app.modules.orchestrator.orchestrator.diagnose_run") as diagnostic, \
+                patch("app.modules.orchestrator.service.diagnose_run") as diagnostic, \
                 self.assertLogs("app.modules.orchestrator", "WARNING"), \
                 self.assertRaisesRegex(RuntimeError, "batch_001/evaluator"):
             self.run_local()

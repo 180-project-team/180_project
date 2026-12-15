@@ -102,7 +102,7 @@ LLM-клиент передаётся при создании сервиса. В
 | `source_generator.py` | Общение с переданным LLM-клиентом |
 | `source_patch.py` | Привязка patch к коду и проверка текстовых изменений |
 | `__main__.py` | Самостоятельный CLI |
-| `optimizer.py`, `models.py`, `generator.py`, `renderer.py` | Совместимость с API prompt-компонентов |
+| `optimizer.py`, `entities.py`, `generator.py`, `renderer.py` | Совместимость с API prompt-компонентов |
 | `policy.py`, `evaluation_report.py` | Проверки prompt-компонентов и необязательное сравнение готовых оценок |
 
 ## Проверки

@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.common.llm import LLMService
-from app.modules.orchestrator.models import ExperimentConfig, ExperimentState
-from app.modules.orchestrator.orchestrator import Orchestrator
+from app.modules.orchestrator.entities import ExperimentConfig, ExperimentState
+from app.modules.orchestrator.service import Orchestrator
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
