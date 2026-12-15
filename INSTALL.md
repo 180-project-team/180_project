@@ -1,4 +1,4 @@
-# Prompt optimizer
+# Project environment and prompt optimizer
 
 The L1 optimizer proposes a prompt-only patch from an existing Diagnostics report
 and an agent source snapshot. The caller runs the candidate through the shared
@@ -6,7 +6,9 @@ Runner and Evaluator and decides whether to accept it.
 
 ## Environment and checks
 
-From the repository root:
+Project 180 uses `uv`. Dependencies are declared in `pyproject.toml`, and
+resolved versions are recorded in `uv.lock`. Run these commands from the
+repository root.
 
 ```shell
 uv sync --locked --python 3.12
@@ -19,6 +21,10 @@ patch generator. It saves `patch.json`, `candidate_code.txt`, and `changes.diff`
 under `runs/prompt_optimizer_interface`. It checks artifact exchange without
 measuring a quality improvement. The previous `examples.prompt_optimizer_example`
 entry point runs this same demo.
+
+The [project structure](docs/PROJECT_STRUCTURE.md) lists the implemented
+packages and entry points. The [pipeline guide](README.md#пробный-запуск-оптимизации-skim)
+covers the external SkimSearchAgent environment and experiment settings.
 
 ## Use your running model
 
