@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from textwrap import dedent
 
-from app.runner import AgentRunner, CallableAdapter, SkimSearchAdapter, SubprocessJSONLAdapter, load_questions
+from app.modules.runner import AgentRunner, CallableAdapter, SkimSearchAdapter, SubprocessJSONLAdapter, load_questions
 
 ROOT = Path(__file__).resolve().parents[1]
 ECHO = ROOT / "examples" / "echo_agent.py"

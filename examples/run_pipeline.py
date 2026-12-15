@@ -12,9 +12,9 @@ from pathlib import Path
 from uuid import uuid4
 from zipfile import ZipFile
 
-from app.llm import LLMService
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.optimization_pipeline import PROJECT_ROOT, run_pipeline
+from app.common.llm import LLMService
+from app.modules.orchestrator import ExperimentConfig
+from app.modules.optimization_pipeline import PROJECT_ROOT, run_pipeline
 
 
 def prepare_pilot(archive: Path, inputs: Path, num_questions: int = 4) -> tuple[Path, Path]:
@@ -79,7 +79,7 @@ def main():
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("Таймаут должен быть положительным")
     logging.basicConfig(format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    for module in ("app.evaluator", "app.orchestrator", "app.llm"):
+    for module in ("app.modules.evaluator", "app.modules.orchestrator", "app.common.llm"):
         logging.getLogger(module).setLevel(logging.INFO)
     try:
         config = ExperimentConfig.from_json(args.config, PROJECT_ROOT)

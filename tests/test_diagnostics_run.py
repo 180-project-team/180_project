@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import call, create_autospec, patch
 
-from app.diagnostics import FailureType, QualityThresholds, diagnose_run
-from app.llm import LLMService
+from app.modules.diagnostics import FailureType, QualityThresholds, diagnose_run
+from app.common.llm import LLMService
 
 
 class DiagnoseRunTests(unittest.TestCase):

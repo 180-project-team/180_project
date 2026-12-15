@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.llm import LLMService, ManagedModelServer
-from app.llm.server import is_ready
+from app.common.llm import LLMService, ManagedModelServer
+from app.common.llm.server import is_ready
 
 
 def free_port():

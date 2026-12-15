@@ -6,16 +6,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.diagnostics import diagnose_run
-from app.llm import LLMService
-from app.prompt_optimizer import PromptOptimizer, load_evaluation_report
-from app.prompt_optimizer.policy import SelectionPolicy
-from app.runner import AgentRunner, CallableAdapter
+from app.modules.diagnostics import diagnose_run
+from app.common.llm import LLMService
+from app.modules.optimizer import PromptOptimizer, load_evaluation_report
+from app.modules.optimizer.policy import SelectionPolicy
+from app.modules.runner import AgentRunner, CallableAdapter
 
 
 class TeamPipelineIntegrationTests(unittest.TestCase):
     def test_consumes_team_artifacts_and_preserves_an_unavailable_metric(self):
-        from app.evaluator import Evaluator
+        from app.modules.evaluator import Evaluator
 
         facts = ["Alice directed the first film.", "Bob directed the second film."]
         answer = " ".join(facts)
@@ -49,8 +49,8 @@ class TeamPipelineIntegrationTests(unittest.TestCase):
             evaluator_dir.mkdir()
             # These are controlled metric responses, not a second implementation
             # of Evaluator or a claim about real agent quality.
-            with patch("app.evaluator.evaluator.create_ragas_llm", return_value=object()), patch(
-                "app.evaluator.evaluator.RagasMetrics", autospec=True,
+            with patch("app.modules.evaluator.evaluator.create_ragas_llm", return_value=object()), patch(
+                "app.modules.evaluator.evaluator.RagasMetrics", autospec=True,
             ) as metric_class:
                 metric_class.return_value.calculate.side_effect = [
                     {"fact_recall": 0.4, "fact_precision": 1.0, "retrieval_fact_recall": 1.0, "faithfulness": 1.0},

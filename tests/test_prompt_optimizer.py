@@ -7,13 +7,13 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from app.prompt_optimizer import (
+from app.modules.optimizer import (
     LLMPatchGenerator, PromptComponent, PromptGuard, PromptPatch,
     PromptRenderer, PromptState, SelectionConfig, SelectionPolicy, digest,
     load_evaluation_report, propose_candidate,
 )
-from app.prompt_optimizer.evaluation_report import EvaluationItem, EvaluationReport
-from app.prompt_optimizer.models import PromptLesson
+from app.modules.optimizer.evaluation_report import EvaluationItem, EvaluationReport
+from app.modules.optimizer.entities import PromptLesson
 
 
 class FixturePromptGenerator:

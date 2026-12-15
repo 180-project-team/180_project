@@ -6,7 +6,7 @@ from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app.diagnostics import DiagnosisStatus, EvidenceRef, FailureType, diagnose, load_diagnostic_cases
+from app.modules.diagnostics import DiagnosisStatus, EvidenceRef, FailureType, diagnose, load_diagnostic_cases
 
 
 def runner_row(case_id, **fields):

@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 from textwrap import dedent
 from unittest.mock import patch
 
-from app.llm import LLMService
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.optimization_pipeline import run_pipeline
-from app.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, build_agent_code
-from app.prompt_optimizer import PromptOptimizer, SourcePromptPatch
+from app.common.llm import LLMService
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.optimization_pipeline import run_pipeline
+from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, build_agent_code
+from app.modules.optimizer import PromptOptimizer, SourcePromptPatch
 
 
 BEFORE = "- Check each clue."
@@ -77,7 +77,7 @@ class PipelineTests(unittest.TestCase):
         self.proposal = AFTER
         self.calls = 0
         self.enterContext(patch.object(self.llm, "chat", self.chat))
-        self.judge = self.enterContext(patch("app.evaluator.metrics.RagasMetrics.calculate", side_effect=self.score))
+        self.judge = self.enterContext(patch("app.modules.evaluator.metrics.RagasMetrics.calculate", side_effect=self.score))
 
     def chat(self, messages, **options):
         payload = json.loads(messages[1]["content"])
@@ -142,7 +142,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_optimizer_failure_is_retried_and_not_exported(self):
         self.proposal = None
-        with self.assertLogs("app.orchestrator", "WARNING"), self.assertRaisesRegex(RuntimeError, "offline model"):
+        with self.assertLogs("app.modules.orchestrator", "WARNING"), self.assertRaisesRegex(RuntimeError, "offline model"):
             self.run_experiment()
         self.assertEqual(self.calls, 3)
         self.check_failure("optimizer_error")
@@ -166,14 +166,14 @@ class PipelineTests(unittest.TestCase):
             if len(versions) == 1:
                 raise RuntimeError("interrupted")
 
-        with patch("app.orchestrator.orchestrator.apply_patch", flaky_apply), self.assertLogs("app.orchestrator"):
+        with patch("app.modules.orchestrator.service.apply_patch", flaky_apply), self.assertLogs("app.modules.orchestrator"):
             state = self.run_experiment()
         self.assertEqual(len(set(versions)), 2)
         self.assertTrue(state.iterations[0].accepted)
         self.assertEqual(self.calls, 1)
 
     def test_silent_patch_skip_fails_without_export(self):
-        with patch("app.orchestrator.orchestrator.apply_patch") as apply, self.assertLogs("app.orchestrator"):
+        with patch("app.modules.orchestrator.service.apply_patch") as apply, self.assertLogs("app.modules.orchestrator"):
             with self.assertRaisesRegex(RuntimeError, "не совпадает"):
                 self.run_experiment()
         self.assertEqual(apply.call_count, 3)
@@ -222,7 +222,7 @@ class PipelineTests(unittest.TestCase):
         index = source / "skim_indexes"
         index.mkdir()
         (index / "marker").write_text("frozen")
-        from app.orchestrator.orchestrator import Orchestrator
+        from app.modules.orchestrator.service import Orchestrator
         original = Orchestrator._run_agent
         with patch.object(Orchestrator, "_run_agent", autospec=True, side_effect=original) as run:
             replay = run_pipeline(

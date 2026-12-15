@@ -7,10 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 
-from app.llm import LLMService
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.orchestrator import Orchestrator
-from app.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, copy_agent
+from app.common.llm import LLMService
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.orchestrator.service import Orchestrator
+from app.modules.orchestrator.storage import FULL_ANSWER_RULE, SKIM_PROMPT, copy_agent
 
 
 class SkimVersionTests(unittest.TestCase):

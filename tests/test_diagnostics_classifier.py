@@ -5,11 +5,11 @@ import unittest
 from dataclasses import replace
 from unittest.mock import call, create_autospec
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     Confidence, DiagnosisStatus, EvidenceRef, FailureType, LLMClassifier,
     SignalLevel, SuggestedScope, diagnose, diagnose_case,
 )
-from app.llm import LLMService
+from app.common.llm import LLMService
 
 
 def ambiguity_case(metrics=None):

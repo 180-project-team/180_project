@@ -6,7 +6,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     DiagnosisStatus, FailureType, SuggestedScope, TraceEventType,
     diagnose, diagnose_case, normalize_trace,
 )

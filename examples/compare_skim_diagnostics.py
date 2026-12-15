@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     DiagnosisReport, DiagnosisStatus, FailureClassifier, FailureType,
     diagnose_case,
 )

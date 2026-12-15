@@ -7,7 +7,7 @@ Diagnostics. Результат содержит точный patch для ис�
 ## Публичный интерфейс
 
 ```python
-from app.prompt_optimizer import PromptOptimizer
+from app.modules.optimizer import PromptOptimizer
 
 # llm_service — общий запущенный LLMService, которым владеет оркестратор.
 optimizer = PromptOptimizer(llm_service)
@@ -28,6 +28,9 @@ LLM-клиент передаётся при создании сервиса. В
 Подробный формат входов, проверок и CLI: [контракт L1](prompt_optimizer_interface.md).
 
 ## Работа с диагностикой
+
+Файловый интерфейс читает отчёт Diagnostics из JSON/JSONL. Допустимые значения
+`status`, `suggested_scope` и областей гипотез определены в `app.common.enums`.
 
 1. Загрузчик проверяет JSON/JSONL и сохраняет поля общего `DiagnosisReport`.
 2. Выбираются PROMPT-гипотезы с непустой рекомендацией и свидетельствами.
@@ -95,18 +98,15 @@ LLM-клиент передаётся при создании сервиса. В
 
 ## Расположение кода
 
-| Файл в `app/prompt_optimizer/` | Назначение |
+| Файл в `app/modules/optimizer/` | Назначение |
 | --- | --- |
 | `service.py` | Файловый интерфейс с тремя аргументами и публикация результатов |
 | `diagnostic_report.py` | Чтение общего отчёта и выбор PROMPT-гипотез |
 | `source_generator.py` | Общение с переданным LLM-клиентом |
 | `source_patch.py` | Привязка patch к коду и проверка текстовых изменений |
 | `__main__.py` | Самостоятельный CLI |
-| `optimizer.py`, `models.py`, `generator.py`, `renderer.py` | Совместимость с API prompt-компонентов |
+| `optimizer.py`, `entities.py`, `generator.py`, `renderer.py` | Совместимость с API prompt-компонентов |
 | `policy.py`, `evaluation_report.py` | Проверки prompt-компонентов и необязательное сравнение готовых оценок |
-
-Это фактическая текущая структура. Перенос в `api/app/modules/optimizer/`
-относится к общей будущей реорганизации из `PROJECT_STRUCTURE.md`.
 
 ## Проверки
 

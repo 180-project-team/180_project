@@ -17,21 +17,21 @@ from unittest.mock import patch
 
 from openai import OpenAI
 
-from app.diagnostics import diagnose_run
-from app.evaluator.metrics import ContextRecall, FactualCorrectnessPatched, FaithfulnessPatched
-from app.llm import LLMService
-from app.orchestrator.models import ExperimentConfig
-from app.orchestrator.optimization_pipeline import run_pipeline
-from app.orchestrator.orchestrator import Orchestrator
-from app.orchestrator.storage import (
+from app.modules.diagnostics import diagnose_run
+from app.modules.evaluator.metrics import ContextRecall, FactualCorrectnessPatched, FaithfulnessPatched
+from app.common.llm import LLMService
+from app.modules.orchestrator.entities import ExperimentConfig
+from app.modules.optimization_pipeline import run_pipeline
+from app.modules.orchestrator.service import Orchestrator
+from app.modules.orchestrator.storage import (
     FULL_ANSWER_RULE, SKIM_PROMPT, apply_patch, prepare_outputs, write_experiment_state,
 )
-from app.prompt_optimizer import PromptOptimizer
-from app.runner import SkimSearchAdapter
+from app.modules.optimizer import PromptOptimizer
+from app.modules.runner import SkimSearchAdapter
 from examples import run_pipeline as cli
 
 
-MODULE = "app.orchestrator.orchestrator"
+MODULE = "app.modules.orchestrator.service"
 IDS = ["z", "10", "1", "b", "3"]
 PROMPT = f"""Research locally.
 # How to work
@@ -168,7 +168,7 @@ class ParallelPipelineTests(unittest.TestCase):
                 patch(MODULE + ".apply_patch", wraps=apply_patch) as apply, \
                 patch(MODULE + ".diagnose_run", wraps=diagnose_run) as diagnose, \
                 patch(MODULE + ".write_experiment_state", save), \
-                self.assertLogs("app.orchestrator", "INFO") as logs:
+                self.assertLogs("app.modules.orchestrator", "INFO") as logs:
             parallel = self.experiment()
 
         self.assertEqual(optimizer.call_count, 1)
@@ -257,7 +257,7 @@ class ParallelPipelineTests(unittest.TestCase):
         try:
             with self.assertLogs(logger, "INFO") as logs, \
                     patch.object(SkimSearchAdapter, "ask", observe), \
-                    patch("app.evaluator.ragas_llm.OpenAI", client), \
+                    patch("app.modules.evaluator.ragas_llm.OpenAI", client), \
                     patch.object(PromptOptimizer, "optimize", autospec=True, side_effect=original) as optimize:
                 state = self.experiment(f"stress_{size}_{workers}", sample_size=100,
                                         batch_size=size, max_workers=workers)
@@ -432,7 +432,7 @@ class ParallelPipelineTests(unittest.TestCase):
     def test_baseline_without_target_never_starts_optimization(self):
         self.scores[0] = [None] * 5
         with patch.object(PromptOptimizer, "optimize") as optimizer, \
-                self.assertLogs("app.orchestrator", "ERROR"), self.assertRaisesRegex(RuntimeError, "целевой метрики"):
+                self.assertLogs("app.modules.orchestrator", "ERROR"), self.assertRaisesRegex(RuntimeError, "целевой метрики"):
             self.experiment()
         optimizer.assert_not_called()
         root = self.root / "run"
@@ -480,7 +480,7 @@ class ParallelPipelineTests(unittest.TestCase):
 
             with self.subTest(stage=stage), patch.object(Orchestrator, "_evaluate", fail), \
                     patch(MODULE + ".compare_evaluations") as compare, \
-                    self.assertLogs("app.orchestrator", "WARNING"), \
+                    self.assertLogs("app.modules.orchestrator", "WARNING"), \
                     self.assertRaisesRegex(RuntimeError, "batch_002/evaluator"):
                 self.experiment(stage)
             self.assertEqual(len(attempts), 3)
@@ -564,7 +564,7 @@ class ParallelPipelineTests(unittest.TestCase):
         self.experiment()
         root = self.root / "run"
         before = snapshot(root)
-        with self.assertLogs("app.orchestrator", "ERROR"):
+        with self.assertLogs("app.modules.orchestrator", "ERROR"):
             for name, source in (("run", None), ("run", root), ("run/new", root)):
                 with self.subTest(name=name, source=source), self.assertRaises(FileExistsError):
                     self.experiment(name, source=source)
@@ -574,7 +574,7 @@ class ParallelPipelineTests(unittest.TestCase):
         artifact = partial / "baseline/evaluator/progress.json"
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b"unfinished")
-        with self.assertLogs("app.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
+        with self.assertLogs("app.modules.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
             self.experiment("partial")
         self.assertEqual(snapshot(partial), {artifact.relative_to(partial): b"unfinished"})
 
@@ -585,7 +585,7 @@ class ParallelPipelineTests(unittest.TestCase):
             (directory / "experiment.json").write_bytes(b"another run")
 
         with patch(MODULE + ".prepare_outputs", claim_after_check), \
-                self.assertLogs("app.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
+                self.assertLogs("app.modules.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
             self.experiment()
         self.assertEqual((self.root / "run/experiment.json").read_bytes(), b"another run")
         self.assertFalse(self.proposals)
@@ -602,7 +602,7 @@ class ParallelPipelineTests(unittest.TestCase):
 
         with patch.object(Orchestrator, "_run_batches", create_conflict), \
                 patch.object(PromptOptimizer, "optimize") as optimizer, \
-                self.assertLogs("app.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
+                self.assertLogs("app.modules.orchestrator", "ERROR"), self.assertRaises(FileExistsError):
             self.experiment()
         optimizer.assert_not_called()
         self.assertEqual(existing.read_bytes(), b"previous result")
