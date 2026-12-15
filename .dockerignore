@@ -1,0 +1,20 @@
+# Only runtime code and configuration templates enter the build context.
+**
+!pyproject.toml
+!uv.lock
+!.python-version
+!app/**/*.py
+!examples/__init__.py
+!examples/check_infra.py
+!examples/container_pipeline.py
+!data/optimization_config_example.json
+!docker/entrypoint.sh
+!run_server.py
+!alembic.ini
+!migrations/**/*.py
+!scripts/**/*.py
+**/.git/**
+**/.venv/**
+**/venv/**
+**/__pycache__/**
+**/.env*

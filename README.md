@@ -28,6 +28,96 @@
 
 ## Как работает система
 
+### Docker Compose
+
+Для быстрой проверки из корня проекта нужны Docker с Compose v2 или новее
+и OpenSSL. Первая сборка загружает зависимости из сети. Устанавливать на хост
+Java, Python, PostgreSQL и Skim не требуется.
+
+```sh
+sh docker/verify.sh
+```
+
+Скрипт собирает образ, поднимает PostgreSQL 16 и запускает Skim на одном
+тестовом документе без вызовов LLM. Затем пересоздаёт контейнеры, проверяет
+идентификатор кластера, индекс Lucene и сохранённый ответ Runner. Скрипт
+использует случайное имя проекта Compose и удаляет свои тестовые тома при выходе.
+Рабочий `.env` для этой проверки не нужен.
+
+#### Постоянное окружение
+
+```sh
+if [ ! -e .env ]; then
+  (umask 077 && sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env.example > .env)
+fi
+docker compose config --quiet
+docker compose build app
+docker compose up -d --wait db
+docker compose run --rm app check
+```
+
+Если `.env` уже есть, сверьте его с [.env.example](.env.example). Для первого
+старта задайте `POSTGRES_PASSWORD`. После инициализации тома смена значения в
+файле сама по себе пароль БД не меняет. Не публикуйте `.env` и полный вывод
+`docker compose config` с подставленными секретами.
+
+По умолчанию `app` выполняет `check`, печатает `OK` и путь к `results.jsonl`,
+затем завершает работу. Проверка выполняется от UID 10001. Образ содержит
+Python 3.12, JDK 21, Git, зависимости из `uv.lock` и отдельное CPU-окружение
+для [Skim 0.3.0](https://github.com/ielab/skim-search-agent/tree/4794575e5de52251e97b3dd6bb1482f3b142a960).
+Внешний агент запускается через `app.modules.runner` со стратегией `sieve_bm25`.
+
+#### Оптимизация на 2Wiki
+
+Поместите `selected_documents.jsonl` и `selected_questions_expanded.jsonl` в
+`data/2wiki/`. Для другого расположения укажите в `HOST_DATA_DIR` родительский
+каталог папки `2wiki`. Контейнер читает его через `/data` с правами только на чтение.
+
+Skim и модули пайплайна используют одну модель. В `.env` задайте
+`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` и при необходимости `LLM_TIMEOUT_SECONDS`.
+
+- Для локальной Qwen3 оставьте адрес `http://host.docker.internal:11434/v1`.
+  Модель должна быть запущена на хосте и доступна из сети Docker.
+- Для OpenRouter укажите `https://openrouter.ai/api/v1`, идентификатор модели
+  (например, `qwen/qwen3-30b-a3b-instruct-2507`) и ключ. Запросы могут быть платными.
+  Для прокси используйте полное имя модели с префиксом провайдера. Имена вида
+  `gpt-*` и `gemini-*` Skim может отправить напрямую соответствующему провайдеру.
+
+```sh
+docker compose run --rm app pipeline --num-questions 4 --batch-size 2 --max-workers 2
+docker compose run --rm app ls /var/lib/project/experiments
+```
+
+Команда берёт первые четыре вопроса, вызывает `run_pipeline()` с лимитом в одну
+итерацию и печатает путь к `experiment.json`. Для последовательного запуска
+опустите оба параметра батчей. Каждый запуск получает отдельный каталог.
+Тома `experiments` и `indexes` хранят результаты и индексы в `/var/lib/project/`.
+База использует том `pgdata` и доступна внутри Compose по адресу `db:5432`.
+Локальный пайплайн пока сохраняет результаты в файлы. Остановить окружение
+с сохранением всех трёх томов можно командой `docker compose down`.
+
+#### API после интеграции с FastAPI и Alembic
+
+Режим `APP_MODE=api` потребует `run_server.py` с объектом `app`, `alembic.ini`,
+миграций, зависимостей сервиса в `uv.lock` и идемпотентной команды создания
+пользователя. В текущей ветке эти компоненты ещё не подключены.
+Укажите в `.env` значения `JWT_SECRET`, `DEMO_USERNAME`, `DEMO_PASSWORD`
+и имя Python-модуля в `SEED_MODULE`. Модуль должен читать логин и пароль
+из окружения. Для SQLAlchemy используется `DATABASE_URL` с драйвером psycopg.
+Пароль передаётся через `PGPASSWORD` отдельно от URL.
+
+После готовности БД [скрипт запуска](docker/entrypoint.sh) последовательно
+выполнит `alembic upgrade head`, `python -m "$SEED_MODULE"` и запустит один
+процесс Uvicorn. Ошибка подготовки прерывает запуск. При стандартном
+`APP_PORT=8000` Swagger будет доступен на [localhost:8000/docs](http://localhost:8000/docs).
+
+```sh
+APP_MODE=api docker compose up --build -d
+docker compose logs app
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/info
+```
+
 ### Локальное окружение
 
 Окружение проекта управляется через `uv`. Зависимости описаны в
