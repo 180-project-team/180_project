@@ -19,6 +19,7 @@ from app.api.endpoints.system.schemas import (
     ThresholdBounds,
 )
 from app.common.metrics import METRIC_NAMES
+from app.modules.experiments.entities import MAX_ITERATIONS, MIN_ITERATIONS
 
 router = APIRouter(tags=["Система"])
 
@@ -44,7 +45,9 @@ def get_info(
         optimization=OptimizationInfo(
             metrics=METRIC_NAMES,
             stopping_modes=("max_iterations", "auto"),
-            max_iterations=IntegerBounds(minimum=1, maximum=5),
+            max_iterations=IntegerBounds(
+                minimum=MIN_ITERATIONS, maximum=MAX_ITERATIONS
+            ),
             improvement_threshold=ThresholdBounds(),
             sample_size=IntegerBounds(minimum=1, maximum=available_questions),
         ),

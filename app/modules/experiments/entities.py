@@ -1,0 +1,126 @@
+"""Records exchanged by the experiment service and persistence adapter."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, Protocol
+
+ExperimentStatus = Literal["pending", "running", "completed", "failed"]
+StoppingMode = Literal["max_iterations", "auto"]
+MIN_ITERATIONS = 1
+MAX_ITERATIONS = 5
+
+
+class ExperimentUnavailable(Exception):
+    """The experiment configuration, executor or store is unavailable."""
+
+
+class ExperimentBusy(Exception):
+    """The active experiment slot is already occupied."""
+
+
+class SampleSizeExceeded(Exception):
+    def __init__(self, available: int) -> None:
+        self.available = available
+
+
+@dataclass(frozen=True)
+class ExperimentParameters:
+    target_metric: str
+    stopping_mode: StoppingMode
+    sample_size: int
+    max_iterations: int | None = None
+    improvement_threshold: float | None = None
+
+
+@dataclass(frozen=True)
+class ExperimentRecord:
+    experiment_id: str
+    status: ExperimentStatus
+    configuration: ExperimentParameters
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    iterations_count: int = 0
+    baseline_metric_value: float | None = None
+    final_metric_value: float | None = None
+    improvement: float | None = None
+    final_version_id: str | None = None
+    stop_reason: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class MetricSummary:
+    mean: float | None
+    count: int
+
+
+@dataclass(frozen=True)
+class VersionResult:
+    key: str
+    parent_key: str | None
+    iteration: int
+    status: Literal["baseline", "accepted", "rejected"]
+    agent_path: str
+    runner_results_path: str
+    evaluation_results_path: str
+    evaluation_summary_path: str
+    patch_path: str | None
+    metrics: dict[str, MetricSummary]
+    target_metric_value: float | None
+    improvement: float | None
+
+
+@dataclass(frozen=True)
+class ExperimentResult:
+    run_id: str
+    iterations_count: int
+    stop_reason: str | None
+    baseline_metric_value: float
+    final_metric_value: float
+    improvement: float | None
+    final_version_key: str
+    final_agent_path: str
+    report_path: str
+    versions: tuple[VersionResult, ...]
+
+
+class ExperimentStore(Protocol):
+    """Thread-safe adapter with an independent, short-lived session per operation.
+
+    All operations are scoped by owner. Return canonical string IDs and raise
+    ExperimentUnavailable on storage failures or ExperimentBusy on a conflicting launch.
+    """
+
+    def create_pending(
+        self, owner_id: str, configuration: ExperimentParameters, work_dir: str
+    ) -> str:
+        """Commit pending before returning its ID. work_dir is relative to ARTIFACT_ROOT."""
+        ...
+
+    def mark_running(self, owner_id: str, experiment_id: str) -> None:
+        """Commit a transition from pending to running."""
+        ...
+
+    def complete(
+        self, owner_id: str, experiment_id: str, result: ExperimentResult
+    ) -> None:
+        """Atomically persist results, resolve version keys to IDs, and commit completed."""
+        ...
+
+    def mark_failed(self, owner_id: str, experiment_id: str, reason: str) -> None:
+        """Fail pending or running work without overwriting an already committed result."""
+        ...
+
+    def list_experiments(
+        self,
+        owner_id: str,
+        *,
+        experiment_id: str | None,
+        status: ExperimentStatus | None,
+        target_metric: str | None,
+        skip: int,
+        limit: int,
+    ) -> tuple[list[ExperimentRecord], int]:
+        """Return the owner's page and total after filtering, ordered by created_at and ID descending."""
+        ...

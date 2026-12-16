@@ -293,7 +293,7 @@ def test_explicit_api_mode_requires_a_nonempty_secret(app, monkeypatch):
         pytest.fail("API mode must fail during startup with a blank key")
 
 
-def test_openapi_uses_oauth2_only_for_the_test_protected_route(client):
+def test_openapi_documents_oauth2_for_protected_routes(client):
     spec = client.get("/openapi.json").json()
     security_schemes = spec["components"]["securitySchemes"]
     (scheme_name,) = security_schemes
@@ -301,6 +301,8 @@ def test_openapi_uses_oauth2_only_for_the_test_protected_route(client):
     assert scheme["type"] == "oauth2"
     assert scheme["flows"]["password"] == {"tokenUrl": "/auth/token", "scopes": {}}
     assert spec["paths"]["/test-user"]["get"]["security"] == [{scheme_name: []}]
+    for method in ("get", "post"):
+        assert spec["paths"]["/experiments"][method]["security"] == [{scheme_name: []}]
 
     operation = spec["paths"]["/auth/token"]["post"]
     assert "security" not in operation
@@ -326,5 +328,8 @@ def test_production_routes_remain_public_without_auth_infrastructure(app, monkey
         }
         spec = public_client.get("/openapi.json").json()
 
-    assert set(spec["paths"]) == {"/info", "/health", "/auth/token"}
-    assert "securitySchemes" not in spec["components"]
+    assert set(spec["paths"]) == {"/info", "/health", "/auth/token", "/experiments"}
+    for path in ("/info", "/health", "/auth/token"):
+        assert all(
+            "security" not in operation for operation in spec["paths"][path].values()
+        )

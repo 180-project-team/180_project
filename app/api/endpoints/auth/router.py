@@ -1,12 +1,8 @@
 """Issue access tokens from OAuth2 password form submissions."""
 
-from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response, status
-from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.exceptions import RequestValidationError
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.api.dependencies.auth import (
@@ -16,6 +12,7 @@ from app.api.dependencies.auth import (
 )
 from app.api.dependencies.providers import get_auth_service
 from app.api.endpoints.auth.schemas import TokenResponse
+from app.api.validation import PublicValidationRoute
 from app.modules.auth.service import (
     AuthenticationFailed,
     AuthenticationUnavailable,
@@ -23,28 +20,7 @@ from app.modules.auth.service import (
 )
 
 
-class LoginRoute(APIRoute):
-    """Retain validation locations and messages while removing submitted values."""
-
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        handler = super().get_route_handler()
-
-        async def validate_form(request: Request) -> Response:
-            try:
-                return await handler(request)
-            except RequestValidationError as exc:
-                errors = [
-                    {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
-                    for error in exc.errors()
-                ]
-                return await request_validation_exception_handler(
-                    request, RequestValidationError(errors)
-                )
-
-        return validate_form
-
-
-router = APIRouter(tags=["Авторизация"], route_class=LoginRoute)
+router = APIRouter(tags=["Авторизация"], route_class=PublicValidationRoute)
 
 
 @router.post(

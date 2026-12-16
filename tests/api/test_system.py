@@ -188,7 +188,6 @@ def test_openapi_documents_the_public_system_routes(client):
     assert {"/info", "/health"} <= set(spec["paths"])
     assert {"ServiceInfo", "HealthResponse"} <= set(spec["components"]["schemas"])
     assert "security" not in spec
-    assert "securitySchemes" not in spec["components"]
 
     for path, response_model, codes in (
         ("/info", "ServiceInfo", {"200"}),

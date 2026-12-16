@@ -3,8 +3,10 @@
 from fastapi import APIRouter
 
 from app.api.endpoints.auth.router import router as auth_router
+from app.api.endpoints.experiments.router import router as experiments_router
 from app.api.endpoints.system.router import router as system_router
 
 router = APIRouter()
 router.include_router(system_router)
 router.include_router(auth_router)
+router.include_router(experiments_router)
