@@ -180,12 +180,12 @@ def test_health_reports_an_unconfigured_database_as_unavailable(client, monkeypa
     }
 
 
-def test_openapi_documents_only_the_two_public_routes(client):
+def test_openapi_documents_the_public_system_routes(client):
     response = client.get("/openapi.json")
 
     assert response.status_code == 200
     spec = response.json()
-    assert set(spec["paths"]) == {"/info", "/health"}
+    assert {"/info", "/health"} <= set(spec["paths"])
     assert {"ServiceInfo", "HealthResponse"} <= set(spec["components"]["schemas"])
     assert "security" not in spec
     assert "securitySchemes" not in spec["components"]

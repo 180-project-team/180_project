@@ -1,10 +1,12 @@
-"""Dependencies for deployment metadata and database health."""
+"""Dependencies for deployment metadata, database health and authentication."""
 
 import os
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 
+from app.modules.auth.service import AuthService, UserStore
 from app.modules.runner.questions import load_questions
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[3] / "data" / "2wiki"
@@ -40,3 +42,19 @@ def get_available_questions(request: Request) -> int | None:
 def check_database_health() -> bool:
     """Report unavailability until a bounded database probe is connected."""
     return False
+
+
+def get_jwt_secret() -> str | None:
+    secret = os.environ.get("JWT_SECRET")
+    return secret if secret and secret.strip() else None
+
+
+def get_user_store() -> UserStore | None:
+    """Supply the user lookup adapter when database integration is available."""
+    return None
+
+
+def get_auth_service(
+    users: Annotated[UserStore | None, Depends(get_user_store)],
+) -> AuthService:
+    return AuthService(users=users, secret=get_jwt_secret())
