@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api import SERVICE_DESCRIPTION, SERVICE_NAME
+from app.api import AVAILABLE_STOPPING_MODES, SERVICE_DESCRIPTION, SERVICE_NAME
 from app.api.dependencies.providers import (
     check_database_health,
     get_available_questions,
@@ -44,7 +44,7 @@ def get_info(
         ),
         optimization=OptimizationInfo(
             metrics=METRIC_NAMES,
-            stopping_modes=("max_iterations", "auto"),
+            stopping_modes=AVAILABLE_STOPPING_MODES,
             max_iterations=IntegerBounds(
                 minimum=MIN_ITERATIONS, maximum=MAX_ITERATIONS
             ),

@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies.providers import get_experiment_store, get_user_store
+from app.api.endpoints.experiments.schemas import ExperimentCreate
 from app.common.metrics import METRIC_NAMES
 from app.modules import optimization_pipeline
 from app.modules.auth.service import UserAccount
@@ -458,13 +459,42 @@ def test_acceptance_precedes_completion_and_no_candidate_keeps_baseline(
     assert [event for event, _ in pipeline.llm_events] == ["start", "stop"]
 
 
-def test_rejected_last_candidate_does_not_replace_final_and_auto_is_passed_through(
+def test_auto_is_temporarily_unavailable_in_api_but_remains_in_schema(
+    client, store, pipeline
+):
+    response = launch(client, AUTO)
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "Automatic optimization is temporarily unavailable until a server iteration limit is enabled"
+    }
+    assert not store.events and not pipeline.calls and not pipeline.llm_events
+
+    info = client.get("/info").json()
+    assert info["optimization"]["stopping_modes"] == ["max_iterations"]
+    spec = client.get("/openapi.json").json()
+    operation = spec["paths"]["/experiments"]["post"]
+    assert (
+        "Режим auto временно недоступен" in operation["responses"]["503"]["description"]
+    )
+    properties = spec["components"]["schemas"]["ExperimentCreate"]["properties"]
+    assert properties["stopping_mode"]["enum"] == ["max_iterations", "auto"]
+    assert "improvement_threshold" in properties
+
+
+def test_auto_configuration_reaches_pipeline_and_rejected_candidate_preserves_final(
     client, store, pipeline
 ):
     pipeline.candidates = True
-    response = launch(client, AUTO)
-    assert response.status_code == 202
-    saved = store.wait_for_finish("1")
+    request = ExperimentCreate.model_validate(AUTO)
+    experiments = service.ExperimentService(
+        store=store,
+        executor=client.app.state.experiment_executor,
+        data_root=client.app.state.data_root,
+    )
+    experiment_id = experiments.start(
+        "alice", ExperimentParameters(**request.model_dump())
+    )
+    saved = store.wait_for_finish(experiment_id)
     config, work_dir = pipeline.calls[0]
     assert (
         config.stopping_mode,

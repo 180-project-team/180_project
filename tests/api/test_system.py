@@ -47,7 +47,7 @@ def test_reported_limits_match_experiment_config(client, tmp_path):
     iteration_bounds = optimization.max_iterations
     threshold_bounds = optimization.improvement_threshold
     sample_minimum = optimization.sample_size.minimum
-    assert optimization.stopping_modes == ("max_iterations", "auto")
+    assert optimization.stopping_modes == ("max_iterations",)
     assert iteration_bounds.maximum is not None
     assert threshold_bounds.finite
 

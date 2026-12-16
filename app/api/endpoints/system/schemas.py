@@ -27,12 +27,14 @@ class ThresholdBounds(BaseModel):
 class OptimizationInfo(BaseModel):
     level: Literal["L1"] = "L1"
     metrics: tuple[str, ...]
-    stopping_modes: tuple[Literal["max_iterations", "auto"], ...]
+    stopping_modes: tuple[Literal["max_iterations", "auto"], ...] = Field(
+        description="Режимы, доступные для запуска эксперимента через API."
+    )
     max_iterations: IntegerBounds = Field(
         description="Допустимое число итераций в режиме max_iterations.",
     )
     improvement_threshold: ThresholdBounds = Field(
-        description="Порог прироста в режиме auto.",
+        description="Ограничения порога прироста. Запуск в режиме auto временно недоступен.",
     )
     sample_size: IntegerBounds = Field(
         description="Размер выборки. Верхняя граница зависит от развёрнутого набора.",

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
+from app.api import AVAILABLE_STOPPING_MODES
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.pagination import Pagination, get_pagination
 from app.api.dependencies.services import get_experiment_service
@@ -73,7 +74,12 @@ class TemporaryArchiveResponse(FileResponse):
     responses={
         401: {"description": "Требуется действующий токен."},
         409: {"description": "Другой эксперимент уже занимает исполнитель."},
-        503: {"description": "Датасет, хранилище или исполнитель недоступны."},
+        503: {
+            "description": (
+                "Датасет, хранилище или исполнитель недоступны. "
+                "Режим auto временно недоступен до введения серверного лимита итераций."
+            )
+        },
     },
 )
 def create_experiment(
@@ -82,6 +88,11 @@ def create_experiment(
     service: Annotated[ExperimentService, Depends(get_experiment_service)],
 ) -> ExperimentAccepted:
     """Принимает параметры оптимизации и возвращает ID фонового эксперимента."""
+    if request.stopping_mode not in AVAILABLE_STOPPING_MODES:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Automatic optimization is temporarily unavailable until a server iteration limit is enabled",
+        )
     try:
         experiment_id = service.start(
             user.id, ExperimentParameters(**request.model_dump())
