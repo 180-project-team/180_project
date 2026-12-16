@@ -69,7 +69,10 @@ def _run_experiment(
             state = run_pipeline(llm_service, config=runtime.config, work_dir=work_dir)
 
         reason = "result_persistence_failed"
-        result = project_result(state, work_dir, runtime.artifact_root)
+        result = replace(
+            project_result(state, work_dir, runtime.artifact_root),
+            skim_profile=runtime.skim_profile(),
+        )
         store.complete(owner_id, experiment_id, result)
     except Exception:
         logger.exception("Experiment %s failed (%s)", experiment_id, reason)
@@ -198,7 +201,7 @@ class ExperimentService:
             get_artifact_root(), experiment.work_dir, experiment.final_agent_path
         )
 
-    def _owned_version(
+    def get_owned_version(
         self, owner_id: str, version_id: str
     ) -> tuple[StoredExperiment, StoredVersion]:
         if self.store is None:
@@ -213,10 +216,10 @@ class ExperimentService:
     def compare_models(
         self, owner_id: str, version_a: str, version_b: str, metric: str
     ) -> VersionComparison:
-        left, a = self._owned_version(owner_id, version_a)
+        left, a = self.get_owned_version(owner_id, version_a)
         right, b = (
             (left, a)
             if version_a == version_b
-            else self._owned_version(owner_id, version_b)
+            else self.get_owned_version(owner_id, version_b)
         )
         return compare_versions(get_artifact_root(), left, a, right, b, metric)

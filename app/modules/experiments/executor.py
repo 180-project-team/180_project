@@ -1,7 +1,7 @@
 """Single-process admission and background execution for heavy work."""
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Lock
 
 from app.modules.experiments.entities import ExperimentBusy, ExperimentUnavailable
@@ -26,16 +26,16 @@ class ExperimentExecutor:
         with self._lock:
             self._busy = False
 
-    def submit(self, job: Callable[[], None]) -> None:
+    def submit[T](self, job: Callable[[], T]) -> Future[T]:
         """Transfer responsibility for a reserved slot to the background job."""
         with self._lock:
             if self._closing:
                 raise ExperimentUnavailable
-            self._pool.submit(self._run, job)
+            return self._pool.submit(self._run, job)
 
-    def _run(self, job: Callable[[], None]) -> None:
+    def _run[T](self, job: Callable[[], T]) -> T:
         try:
-            job()
+            return job()
         finally:
             self.release()
 

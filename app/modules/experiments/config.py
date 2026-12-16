@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from app.modules.experiments.entities import ExperimentUnavailable
+from app.modules.experiments.entities import ExperimentUnavailable, SkimProfile
 from app.modules.runner.questions import load_questions
 
 if TYPE_CHECKING:
@@ -33,6 +33,37 @@ def get_artifact_root() -> Path:
         ).resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         raise ExperimentUnavailable from exc
+
+
+def get_skim_python() -> Path:
+    """Return the trusted interpreter path without resolving venv symlinks."""
+    setting = os.environ.get("SKIM_PYTHON", "").strip()
+    if not setting:
+        raise ExperimentUnavailable
+    python = Path(setting).absolute()
+    try:
+        if not python.is_file():
+            raise ExperimentUnavailable
+    except OSError as exc:
+        raise ExperimentUnavailable from exc
+    return python
+
+
+def forward_endpoint(base_url: str) -> str | None:
+    """Return a model endpoint that is safe to persist without credentials."""
+    try:
+        parts = urlsplit(base_url)
+    except ValueError:
+        return None
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    return base_url.rstrip("/")
 
 
 def load_question_count(data_root: Path) -> int | None:
@@ -66,6 +97,19 @@ class ExperimentRuntime:
     base_url: str
     api_key: str = field(repr=False)
     request_timeout: float
+    skim_revision: str | None
+
+    def skim_profile(self) -> SkimProfile | None:
+        endpoint = forward_endpoint(self.base_url)
+        if endpoint is None:
+            return None
+        return SkimProfile(
+            model=self.model,
+            api_base=endpoint,
+            max_steps=self.config.max_steps,
+            question_timeout=self.config.question_timeout,
+            skim_revision=self.skim_revision,
+        )
 
 
 def load_runtime(data_root: Path) -> ExperimentRuntime:
@@ -73,17 +117,14 @@ def load_runtime(data_root: Path) -> ExperimentRuntime:
 
     try:
         agent = Path(os.environ["AGENT_ROOT"]).resolve(strict=True)
-        # Preserve virtualenv interpreter symlinks.
-        skim_python = Path(os.environ["SKIM_PYTHON"]).absolute()
+        skim_python = get_skim_python()
         artifact_root = get_artifact_root()
         model = os.environ["LLM_MODEL"].strip()
         base_url = os.environ["LLM_BASE_URL"].strip()
         endpoint = urlsplit(base_url)
         request_timeout = float(os.environ.get("LLM_TIMEOUT_SECONDS", "180"))
         if (
-            not os.environ["SKIM_PYTHON"].strip()
-            or not skim_python.is_file()
-            or not (agent / "agent_search" / "__init__.py").is_file()
+            not (agent / "agent_search" / "__init__.py").is_file()
             or artifact_root.is_relative_to(agent)
             or not model
             or endpoint.scheme not in ("http", "https")
@@ -118,4 +159,5 @@ def load_runtime(data_root: Path) -> ExperimentRuntime:
         base_url=base_url,
         api_key=os.environ.get("LLM_API_KEY") or "EMPTY",
         request_timeout=request_timeout,
+        skim_revision=os.environ.get("SKIM_REVISION") or None,
     )

@@ -43,6 +43,22 @@ def _reject_link(path: Path) -> None:
         raise ArtifactIntegrityError
 
 
+def _walk_error(exc: OSError) -> None:
+    raise exc
+
+
+def check_artifact_tree(directory: Path) -> None:
+    """Check all entries before a worker traverses an already resolved directory."""
+    try:
+        for root, dirs, files in directory.walk(on_error=_walk_error):
+            for name in (*dirs, *files):
+                _reject_link(root / name)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ArtifactIntegrityError from exc
+    except OSError as exc:
+        raise ExperimentUnavailable from exc
+
+
 def resolve_artifact(
     root: Path, work_dir: str, reference: str, *, directory: bool = False
 ) -> Path:
@@ -204,10 +220,7 @@ def _package_paths(export: Path) -> Iterator[PurePosixPath]:
     if not package.is_dir():
         raise ArtifactIntegrityError
 
-    def walk_error(exc: OSError) -> None:
-        raise exc
-
-    for path, directories, files in package.walk(on_error=walk_error):
+    for path, directories, files in package.walk(on_error=_walk_error):
         directories[:] = sorted(name for name in directories if not _excluded(name))
         for name in directories:
             _reject_link(path / name)

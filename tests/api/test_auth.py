@@ -336,6 +336,7 @@ def test_production_routes_remain_public_without_auth_infrastructure(app, monkey
         "/experiments/{id}/metrics",
         "/experiments/{id}/final",
         "/models/compare",
+        "/forward",
     }
     for path in ("/info", "/health", "/auth/token"):
         assert all(

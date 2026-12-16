@@ -460,6 +460,9 @@ def test_rejected_last_candidate_does_not_replace_final_and_auto_is_passed_throu
     assert saved.improvement == pytest.approx(0.4)
     assert saved.iterations_count == 2
     result = store.results["1"]
+    assert result.skim_profile is not None
+    assert result.skim_profile.model == "fixture-model"
+    assert result.skim_profile.api_base == "http://127.0.0.1:8001/v1"
     assert [v.status for v in result.versions] == ["baseline", "accepted", "rejected"]
     assert [v.parent_key for v in result.versions] == [
         None,

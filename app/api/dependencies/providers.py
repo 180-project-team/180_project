@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from app.modules.auth.service import AuthService, UserStore
 from app.modules.experiments.config import load_question_count
 from app.modules.experiments.entities import ExperimentStore
+from app.modules.inference.entities import ForwardStore
 
 
 def get_available_questions(request: Request) -> int | None:
@@ -32,6 +33,11 @@ def get_user_store() -> UserStore | None:
 
 def get_experiment_store() -> ExperimentStore | None:
     """Supply the PostgreSQL adapter when the persistence contract is implemented."""
+    return None
+
+
+def get_forward_store() -> ForwardStore | None:
+    """Supply the PostgreSQL forward_history adapter when integrated."""
     return None
 
 

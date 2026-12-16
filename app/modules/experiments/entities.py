@@ -85,6 +85,18 @@ class VersionResult:
 
 
 @dataclass(frozen=True)
+class SkimProfile:
+    """Non-secret settings used to run a published Skim version."""
+
+    model: str
+    api_base: str
+    max_steps: int
+    question_timeout: float
+    strategy: Literal["sieve_bm25"] = "sieve_bm25"
+    skim_revision: str | None = None
+
+
+@dataclass(frozen=True)
 class ExperimentResult:
     run_id: str
     iterations_count: int
@@ -96,6 +108,7 @@ class ExperimentResult:
     final_agent_path: str
     report_path: str
     versions: tuple[VersionResult, ...]
+    skim_profile: SkimProfile | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +126,7 @@ class StoredExperiment:
     versions: tuple[StoredVersion, ...] = ()
     report_path: str | None = None
     final_agent_path: str | None = None
+    skim_profile: SkimProfile | None = None
 
 
 class ExperimentStore(Protocol):
@@ -135,7 +149,7 @@ class ExperimentStore(Protocol):
     def complete(
         self, owner_id: str, experiment_id: str, result: ExperimentResult
     ) -> None:
-        """Atomically persist results, resolve version keys to IDs, and commit completed."""
+        """Commit completed results and the optional launch profile, resolving version IDs."""
         ...
 
     def mark_failed(self, owner_id: str, experiment_id: str, reason: str) -> None:
