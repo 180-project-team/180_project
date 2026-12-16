@@ -3,8 +3,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from statistics import fmean
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Lock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +20,7 @@ from app.modules import optimization_pipeline
 from app.modules.experiments import service as experiment_service
 from app.modules.experiments.entities import ExperimentUnavailable, SkimProfile
 from app.modules.inference import service
+from app.modules.inference.entities import ForwardPage, ForwardStats
 from app.modules.optimization_pipeline import PROJECT_ROOT
 from run_server import create_app
 from test_experiment_artifacts import FixturePublishedStore, publish_experiment
@@ -66,12 +68,68 @@ class FixtureHistory:
         self.records = []
         self.attempts = []
         self.fail = False
+        self.lock = Lock()
 
-    def save_call(self, call):
-        self.attempts.append(call)
+    def _check_availability(self):
         if self.fail:
             raise ExperimentUnavailable("private history failure")
-        self.records.append(call)
+
+    def save_call(self, call):
+        with self.lock:
+            self.attempts.append(call)
+            self._check_availability()
+            if not any(row.call_id == call.call_id for row in self.records):
+                self.records.append(call)
+
+    def list_calls(self, owner_id, *, version_id, status, skip, limit):
+        with self.lock:
+            self._check_availability()
+            matches = [
+                call
+                for call in self.records
+                if call.owner_id == owner_id
+                and (version_id is None or call.version_id == version_id)
+                and (status is None or call.status == status)
+            ]
+        matches.sort(key=lambda call: (call.created_at, call.call_id), reverse=True)
+        return ForwardPage(tuple(matches[skip : skip + limit]), len(matches))
+
+    def get_stats(self, owner_id):
+        with self.lock:
+            self._check_availability()
+            calls = [call for call in self.records if call.owner_id == owner_id]
+        durations = sorted(call.duration_ms for call in calls if call.status == "ok")
+
+        def percentile(rank):
+            if not durations:
+                return None
+            lower, remainder = divmod((len(durations) - 1) * rank, 100)
+            if remainder == 0:
+                return durations[lower]
+            return (
+                durations[lower]
+                + (durations[lower + 1] - durations[lower]) * remainder / 100
+            )
+
+        return ForwardStats(
+            count=len(calls),
+            success_count=len(durations),
+            error_count=len(calls) - len(durations),
+            mean_ms=fmean(durations) if durations else None,
+            p50_ms=percentile(50),
+            p90_ms=percentile(90),
+            p95_ms=percentile(95),
+            p99_ms=percentile(99),
+        )
+
+    def delete_calls(self, owner_id):
+        with self.lock:
+            self._check_availability()
+            count = len(self.records)
+            self.records[:] = [
+                call for call in self.records if call.owner_id != owner_id
+            ]
+            return count - len(self.records)
 
 
 class FixtureAdapter:

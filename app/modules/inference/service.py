@@ -1,4 +1,4 @@
-"""Run one question against an owned physical SkimSearchAgent version."""
+"""Run an owned SkimSearchAgent version and manage the caller's history."""
 
 import logging
 import os
@@ -29,6 +29,9 @@ from app.modules.inference.entities import (
     AgentTimedOut,
     ForwardCall,
     ForwardError,
+    ForwardPage,
+    ForwardStats,
+    ForwardStatus,
     ForwardStore,
     IncompatibleVersion,
 )
@@ -221,19 +224,42 @@ class InferenceService:
     experiments: ExperimentService
     store: ForwardStore | None
 
+    def _require_store(self) -> ForwardStore:
+        if self.store is None:
+            raise ExperimentUnavailable
+        return self.store
+
+    def list_calls(
+        self,
+        owner_id: str,
+        *,
+        version_id: str | None,
+        status: ForwardStatus | None,
+        skip: int,
+        limit: int,
+    ) -> ForwardPage:
+        return self._require_store().list_calls(
+            owner_id, version_id=version_id, status=status, skip=skip, limit=limit
+        )
+
+    def get_stats(self, owner_id: str) -> ForwardStats:
+        return self._require_store().get_stats(owner_id)
+
+    def delete_history(self, owner_id: str) -> None:
+        self._require_store().delete_calls(owner_id)
+
     def forward(self, owner_id: str, version_id: str, question: str) -> ForwardCall:
         experiment, version = self.experiments.get_owned_version(owner_id, version_id)
+        store = self._require_store()
         executor = self.experiments.executor
-        if self.store is None or executor is None:
+        if executor is None:
             raise ExperimentUnavailable
 
         executor.reserve()
         submitted = False
         try:
             launch = _resolve_launch(experiment, version)
-            job = partial(
-                _run_forward, launch, self.store, owner_id, version_id, question
-            )
+            job = partial(_run_forward, launch, store, owner_id, version_id, question)
             try:
                 future = executor.submit(job)
             except RuntimeError as exc:
