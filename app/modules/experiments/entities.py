@@ -132,9 +132,19 @@ class StoredExperiment:
 class ExperimentStore(Protocol):
     """Thread-safe adapter with an independent, short-lived session per operation.
 
-    All operations are scoped by owner. Return canonical string IDs and raise
+    Request operations are scoped by owner. Return canonical string IDs and raise
     ExperimentUnavailable on storage failures or ExperimentBusy on a conflicting launch.
     """
+
+    def fail_interrupted(self) -> None:
+        """Recover abandoned rows at startup of the sole API instance.
+
+        In one transaction, conditionally transition pending/running rows to
+        failed with reason "interrupted" and set finished_at. Leave terminal
+        states, version metadata and files intact. Repeated recovery is safe.
+        This marks interrupted work as failed without resuming the pipeline.
+        """
+        ...
 
     def create_pending(
         self, owner_id: str, configuration: ExperimentParameters, work_dir: str
@@ -149,11 +159,11 @@ class ExperimentStore(Protocol):
     def complete(
         self, owner_id: str, experiment_id: str, result: ExperimentResult
     ) -> None:
-        """Commit completed results and the optional launch profile, resolving version IDs."""
+        """Atomically transition running to completed and persist versions and launch profile."""
         ...
 
     def mark_failed(self, owner_id: str, experiment_id: str, reason: str) -> None:
-        """Fail pending or running work without overwriting an already committed result."""
+        """Conditionally fail pending/running work, including after an ambiguous commit."""
         ...
 
     def list_experiments(

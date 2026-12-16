@@ -68,6 +68,17 @@ class FixtureExperimentStore:
         self.events = []
         self.fail_completion = False
 
+    def fail_interrupted(self):
+        with self.condition:
+            for key, record in self.records.items():
+                if record.status in ("pending", "running"):
+                    self.records[key] = replace(
+                        record,
+                        status="failed",
+                        finished_at=datetime.now(UTC),
+                        error="interrupted",
+                    )
+
     def create_pending(self, owner_id, configuration, work_dir):
         with self.condition:
             experiment_id = str(len(self.records) + 1)
@@ -290,10 +301,14 @@ def pipeline(monkeypatch, store):
 
 
 @pytest.fixture
-def client(deployment, store, pipeline):
-    app = create_app()
-    app.dependency_overrides[get_user_store] = FixtureUserStore
-    app.dependency_overrides[get_experiment_store] = lambda: store
+def app(deployment, store, pipeline):
+    application = create_app(experiment_store_factory=lambda: store)
+    application.dependency_overrides[get_user_store] = FixtureUserStore
+    return application
+
+
+@pytest.fixture
+def client(app, pipeline):
     with TestClient(app) as test_client:
         try:
             yield test_client
@@ -534,6 +549,76 @@ def test_completion_error_does_not_repeat_pipeline(client, store, pipeline):
         "private persistence error"
         not in client.get("/experiments", headers=headers()).text
     )
+
+
+def test_restart_recovers_interrupted_rows_and_preserves_terminal_results(
+    app, store, pipeline, monkeypatch
+):
+    with TestClient(app) as first:
+        completed_id = launch(first).json()["experiment_id"]
+        completed = store.wait_for_finish(completed_id)
+        wait_for_slot(first)
+        assert completed.status == "completed"
+        store.fail_completion = True
+        with monkeypatch.context() as settings:
+
+            def unavailable(*args):
+                raise ExperimentUnavailable("private failure update error")
+
+            settings.setattr(store, "mark_failed", unavailable)
+            interrupted_id = launch(first).json()["experiment_id"]
+            wait_for_slot(first)
+            assert store.records["alice", interrupted_id].status == "running"
+
+        pending_id = store.create_pending(
+            "bob", ExperimentParameters(**FIXED), "old-pending"
+        )
+        failed_id = store.create_pending(
+            "bob", ExperimentParameters(**FIXED), "old-failed"
+        )
+        store.mark_failed("bob", failed_id, "pipeline_failed")
+        already_failed = store.records["bob", failed_id]
+
+    artifact_paths = [path / "final_agent/prompt.txt" for _, path in pipeline.calls]
+    contents_before = [path.read_bytes() for path in artifact_paths]
+    with TestClient(app) as restarted:
+        for owner, experiment_id in (("alice", interrupted_id), ("bob", pending_id)):
+            response = restarted.get(
+                "/experiments", headers=headers(owner), params={"id": experiment_id}
+            )
+            [row] = response.json()["items"]
+            assert (row["status"], row["error"]) == ("failed", "interrupted")
+            assert row["finished_at"] is not None
+        assert store.records["alice", completed_id] == completed
+        assert store.records["bob", failed_id] == already_failed
+        assert store.results[completed_id].final_version_key == "baseline"
+
+    records_after_recovery = store.records.copy()
+    with TestClient(app):
+        assert store.records == records_after_recovery
+    assert len(pipeline.calls) == 2
+    assert [path.read_bytes() for path in artifact_paths] == contents_before
+
+
+def test_restart_preserves_completed_when_commit_acknowledgement_is_lost(
+    app, store, pipeline, monkeypatch
+):
+    complete = store.complete
+
+    def fail_after_commit(*args):
+        complete(*args)
+        raise ExperimentUnavailable("private lost acknowledgement")
+
+    monkeypatch.setattr(store, "complete", fail_after_commit)
+    with TestClient(app) as first:
+        experiment_id = launch(first).json()["experiment_id"]
+        wait_for_slot(first)
+        saved = store.records["alice", experiment_id]
+        assert saved.status == "completed" and saved.error is None
+
+    with TestClient(app):
+        assert store.records["alice", experiment_id] == saved
+    assert len(pipeline.calls) == 1
 
 
 def test_failed_submission_records_failed_and_releases_reserved_slot(

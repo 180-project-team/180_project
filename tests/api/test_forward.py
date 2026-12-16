@@ -11,7 +11,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies.providers import (
-    get_experiment_store,
     get_forward_store,
     get_user_store,
 )
@@ -258,9 +257,8 @@ def app(store, history, monkeypatch):
 
     monkeypatch.setattr(optimization_pipeline, "run_pipeline", unexpected)
     monkeypatch.setattr(LLMService, "start", unexpected)
-    application = create_app()
+    application = create_app(experiment_store_factory=lambda: store)
     application.dependency_overrides[get_user_store] = FixtureUserStore
-    application.dependency_overrides[get_experiment_store] = lambda: store
     application.dependency_overrides[get_forward_store] = lambda: history
     return application
 
@@ -477,6 +475,34 @@ def test_incompatible_model_never_reaches_experiment_or_forward_worker(
             endpoint not in response.text and "fixture-model-key" not in response.text
         )
     assert not store.events and not adapter.events and not history.attempts
+
+
+def test_heavy_routes_are_unavailable_until_startup_recovery_succeeds(
+    app, store, adapter, history, monkeypatch
+):
+    recovery = store.fail_interrupted
+
+    def unavailable():
+        assert app.state.experiment_executor is None
+        raise ExperimentUnavailable("private database connection detail")
+
+    with monkeypatch.context() as settings:
+        settings.setattr(store, "fail_interrupted", unavailable)
+        with TestClient(app) as degraded:
+            for response in (launch(degraded), forward(degraded)):
+                assert response.status_code == 503
+                assert "private database connection detail" not in response.text
+            assert degraded.get("/info").status_code == 200
+            assert degraded.get("/experiments", headers=headers()).status_code == 200
+    assert not store.events and not adapter.events and not history.attempts
+
+    def recover():
+        assert app.state.experiment_executor is None
+        recovery()
+
+    monkeypatch.setattr(store, "fail_interrupted", recover)
+    with TestClient(app) as restarted:
+        assert forward(restarted).status_code == 200
 
 
 @pytest.mark.parametrize(

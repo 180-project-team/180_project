@@ -31,9 +31,13 @@ def get_user_store() -> UserStore | None:
     return None
 
 
-def get_experiment_store() -> ExperimentStore | None:
-    """Supply the PostgreSQL adapter when the persistence contract is implemented."""
+def create_experiment_store() -> ExperimentStore | None:
+    """Create the application-scoped adapter once the PostgreSQL adapter is integrated."""
     return None
+
+
+def get_experiment_store(request: Request) -> ExperimentStore | None:
+    return getattr(request.app.state, "experiment_store", None)
 
 
 def get_forward_store() -> ForwardStore | None:
