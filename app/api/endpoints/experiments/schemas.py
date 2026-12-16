@@ -11,7 +11,9 @@ from app.modules.experiments.entities import (
     MIN_ITERATIONS,
     ExperimentStatus,
     StoppingMode,
+    VersionStatus,
 )
+from app.modules.experiments.artifacts import VersionEvaluation
 
 
 def _validate_metric(value: str) -> str:
@@ -25,6 +27,7 @@ TargetMetric = Annotated[
     AfterValidator(_validate_metric),
     Field(json_schema_extra={"enum": list(METRIC_NAMES)}),
 ]
+ArtifactId = Annotated[str, Field(min_length=1, pattern=r"^[^\s/\\\x00-\x1f\x7f]+$")]
 
 
 class ExperimentConfiguration(BaseModel):
@@ -88,3 +91,61 @@ class ExperimentPage(BaseModel):
     total: int
     skip: int
     limit: int
+
+
+class MetricScore(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    mean: float | None = Field(description="Средняя оценка. Null, если оценок нет.")
+    count: int
+
+
+class VersionMetrics(BaseModel):
+    version_id: str
+    parent_version_id: str | None
+    iteration: int
+    status: VersionStatus
+    total_questions: int
+    successful_questions: int
+    failed_questions: int
+    metrics: dict[TargetMetric, MetricScore]
+    improvement: float | None
+
+    @classmethod
+    def from_evaluation(cls, evaluation: VersionEvaluation) -> Self:
+        version, summary = evaluation.version, evaluation.summary
+        return cls(
+            version_id=version.version_id,
+            parent_version_id=version.parent_version_id,
+            iteration=version.result.iteration,
+            status=version.result.status,
+            total_questions=summary.total_questions,
+            successful_questions=summary.successful_questions,
+            failed_questions=summary.failed_questions,
+            metrics={
+                name: MetricScore.model_validate(value)
+                for name, value in summary.metrics.items()
+            },
+            improvement=version.result.improvement,
+        )
+
+
+class IterationMetrics(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    iteration: int
+    version_id: str | None
+    parent_version_id: str | None
+    status: Literal["completed"] = "completed"
+    accepted: bool
+    optimizer_status: Literal["proposed", "skipped", "rejected", "error"] | None
+    improvement: float | None
+
+
+class ExperimentMetrics(BaseModel):
+    experiment_id: str
+    status: ExperimentStatus
+    target_metric: TargetMetric
+    final_version_id: str | None
+    versions: list[VersionMetrics]
+    iterations: list[IterationMetrics]

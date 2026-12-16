@@ -6,21 +6,34 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.common.llm import LLMService
+from app.modules.experiments.artifacts import build_agent_archive
+from app.modules.experiments.comparison import VersionComparison, compare_versions
 from app.modules.experiments.config import (
     ExperimentRuntime,
+    get_artifact_root,
     load_question_count,
     load_runtime,
 )
 from app.modules.experiments.entities import (
+    ArtifactIntegrityError,
+    ExperimentNotFound,
     ExperimentParameters,
     ExperimentRecord,
     ExperimentStatus,
     ExperimentStore,
     ExperimentUnavailable,
+    ResultNotPublished,
     SampleSizeExceeded,
+    StoredExperiment,
+    StoredVersion,
+    VersionStatus,
 )
 from app.modules.experiments.executor import ExperimentExecutor
-from app.modules.experiments.results import project_result
+from app.modules.experiments.results import (
+    PublishedMetrics,
+    project_result,
+    read_metrics,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -137,3 +150,73 @@ class ExperimentService:
             skip=skip,
             limit=limit,
         )
+
+    def _owned_experiment(self, owner_id: str, experiment_id: str) -> StoredExperiment:
+        if self.store is None:
+            raise ExperimentUnavailable
+        experiment = self.store.get_experiment(owner_id, experiment_id)
+        if (
+            experiment is None
+            or experiment.owner_id != owner_id
+            or experiment.record.experiment_id != experiment_id
+        ):
+            raise ExperimentNotFound
+        return experiment
+
+    def get_metrics(
+        self,
+        owner_id: str,
+        experiment_id: str,
+        *,
+        version_id: str | None,
+        version_status: VersionStatus | None,
+    ) -> PublishedMetrics:
+        experiment = self._owned_experiment(owner_id, experiment_id)
+        return read_metrics(
+            get_artifact_root(),
+            experiment,
+            version_id=version_id,
+            version_status=version_status,
+        )
+
+    def export_agent(self, owner_id: str, experiment_id: str) -> Path:
+        experiment = self._owned_experiment(owner_id, experiment_id)
+        final_version_id = experiment.record.final_version_id
+        if (
+            experiment.record.status != "completed"
+            or not final_version_id
+            or experiment.final_agent_path is None
+        ):
+            raise ResultNotPublished
+        if not any(
+            item.version_id == final_version_id
+            and item.result.status in ("baseline", "accepted")
+            for item in experiment.versions
+        ):
+            raise ArtifactIntegrityError
+        return build_agent_archive(
+            get_artifact_root(), experiment.work_dir, experiment.final_agent_path
+        )
+
+    def _owned_version(
+        self, owner_id: str, version_id: str
+    ) -> tuple[StoredExperiment, StoredVersion]:
+        if self.store is None:
+            raise ExperimentUnavailable
+        experiment = self.store.get_experiment_by_version(owner_id, version_id)
+        if experiment is not None and experiment.owner_id == owner_id:
+            for version in experiment.versions:
+                if version.version_id == version_id:
+                    return experiment, version
+        raise ExperimentNotFound
+
+    def compare_models(
+        self, owner_id: str, version_a: str, version_b: str, metric: str
+    ) -> VersionComparison:
+        left, a = self._owned_version(owner_id, version_a)
+        right, b = (
+            (left, a)
+            if version_a == version_b
+            else self._owned_version(owner_id, version_b)
+        )
+        return compare_versions(get_artifact_root(), left, a, right, b, metric)

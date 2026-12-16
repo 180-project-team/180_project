@@ -1,18 +1,32 @@
 """Authenticated submission and listing of optimization experiments."""
 
+import logging
+import re
+from pathlib import Path as FilePath
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi.responses import FileResponse
+from starlette.types import Receive, Scope, Send
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.pagination import Pagination, get_pagination
 from app.api.dependencies.services import get_experiment_service
+from app.api.endpoints.experiments.errors import (
+    PUBLISHED_RESULT_RESPONSES,
+    PublishedResultError,
+    published_result_error,
+)
 from app.api.endpoints.experiments.schemas import (
+    ArtifactId,
     ExperimentAccepted,
     ExperimentCreate,
+    ExperimentMetrics,
     ExperimentPage,
     ExperimentSummary,
+    IterationMetrics,
     TargetMetric,
+    VersionMetrics,
 )
 from app.api.validation import PublicValidationRoute
 from app.modules.auth.service import CurrentUser
@@ -22,6 +36,7 @@ from app.modules.experiments.entities import (
     ExperimentStatus,
     ExperimentUnavailable,
     SampleSizeExceeded,
+    VersionStatus,
 )
 from app.modules.experiments.service import ExperimentService
 
@@ -30,6 +45,24 @@ router = APIRouter(
 )
 
 _UNAVAILABLE = "Experiment service unavailable"
+logger = logging.getLogger(__name__)
+
+
+class TemporaryArchiveResponse(FileResponse):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Consume the file in FileResponse itself so deletion also works with pathsend servers.
+        extensions = {
+            name: value
+            for name, value in scope.get("extensions", {}).items()
+            if name != "http.response.pathsend"
+        }
+        try:
+            await super().__call__({**scope, "extensions": extensions}, receive, send)
+        finally:
+            try:
+                FilePath(self.path).unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not remove temporary agent archive")
 
 
 @router.post(
@@ -107,4 +140,68 @@ def list_experiments(
         total=total,
         skip=page.skip,
         limit=page.limit,
+    )
+
+
+@router.get(
+    "/{id}/metrics",
+    response_model=ExperimentMetrics,
+    summary="Опубликованные метрики и итерации",
+    responses=PUBLISHED_RESULT_RESPONSES,
+)
+def get_experiment_metrics(
+    id: Annotated[ArtifactId, Path(description="ID эксперимента.")],
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[ExperimentService, Depends(get_experiment_service)],
+    version_id: Annotated[
+        ArtifactId | None, Query(description="ID версии этого эксперимента.")
+    ] = None,
+    version_status: VersionStatus | None = None,
+) -> ExperimentMetrics:
+    """Возвращает только опубликованные оценки, включая результаты неудавшегося эксперимента."""
+    try:
+        result = service.get_metrics(
+            user.id, id, version_id=version_id, version_status=version_status
+        )
+    except PublishedResultError as exc:
+        raise published_result_error(exc) from None
+    return ExperimentMetrics(
+        experiment_id=result.experiment.experiment_id,
+        status=result.experiment.status,
+        target_metric=result.experiment.configuration.target_metric,
+        final_version_id=result.experiment.final_version_id,
+        versions=[VersionMetrics.from_evaluation(item) for item in result.versions],
+        iterations=[
+            IterationMetrics.model_validate(item) for item in result.iterations
+        ],
+    )
+
+
+@router.get(
+    "/{id}/final",
+    response_class=TemporaryArchiveResponse,
+    summary="Скачать итогового агента",
+    responses={
+        **PUBLISHED_RESULT_RESPONSES,
+        200: {
+            "description": "ZIP-архив итогового агента.",
+            "content": {
+                "application/zip": {"schema": {"type": "string", "format": "binary"}}
+            },
+        },
+    },
+)
+def download_final_agent(
+    id: Annotated[ArtifactId, Path(description="ID завершённого эксперимента.")],
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+    service: Annotated[ExperimentService, Depends(get_experiment_service)],
+) -> TemporaryArchiveResponse:
+    """Упаковывает сохранённый экспорт принятой версии агента."""
+    try:
+        archive = service.export_agent(user.id, id)
+    except PublishedResultError as exc:
+        raise published_result_error(exc) from None
+    filename_id = re.sub(r"[^a-zA-Z0-9_-]", "-", id[:80])
+    return TemporaryArchiveResponse(
+        archive, media_type="application/zip", filename=f"agent-{filename_id}.zip"
     )

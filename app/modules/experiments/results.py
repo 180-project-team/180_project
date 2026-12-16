@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
-import json
-from math import isfinite
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from app.common.metrics import METRIC_NAMES
+from app.modules.experiments.artifacts import (
+    VersionEvaluation,
+    read_artifact_object,
+    read_evaluation_summary,
+    read_version_evaluation,
+    resolve_artifact,
+)
 from app.modules.experiments.entities import (
+    ArtifactIntegrityError,
+    ExperimentNotFound,
+    ExperimentRecord,
     ExperimentResult,
-    MetricSummary,
+    ResultNotPublished,
+    StoredExperiment,
     VersionResult,
+    VersionStatus,
 )
 from app.modules.runner.questions import load_questions
 
@@ -34,21 +44,6 @@ def _artifact(
     if not (resolved.is_dir() if directory else resolved.is_file()):
         raise ValueError("Pipeline artifact has an unexpected file type")
     return resolved.relative_to(artifact_root).as_posix()
-
-
-def _metric_summaries(path: Path) -> dict[str, MetricSummary]:
-    with path.open(encoding="utf-8") as file:
-        summary = json.load(file)
-    metrics = {}
-    for metric in METRIC_NAMES:
-        value = summary[metric]
-        mean, count = value["mean"], value["count"]
-        if type(count) is not int or count < 0:
-            raise ValueError("Invalid metric count in pipeline summary")
-        if mean is not None and (type(mean) not in (int, float) or not isfinite(mean)):
-            raise ValueError("Invalid metric mean in pipeline summary")
-        metrics[metric] = MetricSummary(mean, count)
-    return metrics
 
 
 def project_result(
@@ -78,7 +73,7 @@ def project_result(
         summary_path = _artifact(
             version.evaluation_summary_path, work_dir, artifact_root
         )
-        metrics = _metric_summaries(artifact_root / summary_path)
+        metrics = read_evaluation_summary(artifact_root / summary_path).metrics
         candidate = isinstance(version, IterationState)
         patch_path = version.patch_path if candidate else None
         versions[agent_path] = VersionResult(
@@ -132,6 +127,10 @@ def project_result(
 
     improvement = 0.0
     if final.key != baseline.key:
+        assert (
+            baseline.evaluation_results_path is not None
+            and final.evaluation_results_path is not None
+        )
         snapshot = _artifact(
             work_dir / "inputs" / "evaluation_dataset.jsonl", work_dir, artifact_root
         )
@@ -157,4 +156,134 @@ def project_result(
         ),
         report_path=_artifact(work_dir / "experiment.json", work_dir, artifact_root),
         versions=tuple(versions.values()),
+    )
+
+
+@dataclass(frozen=True)
+class PublishedIteration:
+    iteration: int
+    version_id: str | None
+    parent_version_id: str | None
+    accepted: bool
+    optimizer_status: str | None
+    improvement: float | None
+
+
+@dataclass(frozen=True)
+class PublishedMetrics:
+    experiment: ExperimentRecord
+    versions: tuple[VersionEvaluation, ...]
+    iterations: tuple[PublishedIteration, ...]
+
+
+def _report_iterations(root: Path, experiment: StoredExperiment) -> dict[int, dict]:
+    if experiment.report_path is None:
+        return {}
+    path = resolve_artifact(root, experiment.work_dir, experiment.report_path)
+    rows = read_artifact_object(path).get("iterations")
+    if not isinstance(rows, list):
+        raise ArtifactIntegrityError
+    iterations = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ArtifactIntegrityError
+        number = row.get("iteration")
+        status = row.get("status")
+        optimizer_status = row.get("optimizer_status")
+        if (
+            type(number) is not int
+            or number < 1
+            or number in iterations
+            or status not in ("running", "completed", "failed")
+            or optimizer_status
+            not in (None, "proposed", "skipped", "rejected", "error")
+            or "agent_path" not in row
+            or (
+                row["agent_path"] is not None and not isinstance(row["agent_path"], str)
+            )
+        ):
+            raise ArtifactIntegrityError
+        iterations[number] = row
+    return iterations
+
+
+def read_metrics(
+    root: Path,
+    experiment: StoredExperiment,
+    *,
+    version_id: str | None,
+    version_status: VersionStatus | None,
+) -> PublishedMetrics:
+    if version_id is not None:
+        requested = next(
+            (item for item in experiment.versions if item.version_id == version_id),
+            None,
+        )
+        if requested is None:
+            raise ExperimentNotFound
+        if requested.result.evaluation_summary_path is None:
+            raise ResultNotPublished
+
+    published = [
+        item
+        for item in experiment.versions
+        if item.result.evaluation_summary_path is not None
+    ]
+    if not published:
+        raise ResultNotPublished
+    published.sort(key=lambda item: (item.result.iteration, item.version_id))
+    selected = [
+        item
+        for item in published
+        if (version_id is None or item.version_id == version_id)
+        and (version_status is None or item.result.status == version_status)
+    ]
+    report = _report_iterations(root, experiment) if selected else {}
+    iterations = {
+        item.result.iteration: PublishedIteration(
+            iteration=item.result.iteration,
+            version_id=item.version_id,
+            parent_version_id=item.parent_version_id,
+            accepted=item.result.status == "accepted",
+            optimizer_status=report.get(item.result.iteration, {}).get(
+                "optimizer_status"
+            ),
+            improvement=item.result.improvement,
+        )
+        for item in selected
+        if item.result.iteration != 0
+    }
+    if version_id is None and version_status is None:
+        for number, row in report.items():
+            if (
+                number in iterations
+                or row["status"] != "completed"
+                or row.get("agent_path") is not None
+            ):
+                continue
+            parent = next(
+                (
+                    item.version_id
+                    for item in reversed(published)
+                    if item.result.iteration < number
+                    and item.result.status in ("baseline", "accepted")
+                ),
+                None,
+            )
+            iterations[number] = PublishedIteration(
+                iteration=number,
+                version_id=None,
+                parent_version_id=parent,
+                accepted=False,
+                optimizer_status=row.get("optimizer_status"),
+                improvement=None,
+            )
+
+    return PublishedMetrics(
+        experiment=experiment.record,
+        versions=tuple(
+            read_version_evaluation(root, experiment.work_dir, item)
+            for item in selected
+        ),
+        iterations=tuple(iterations[number] for number in sorted(iterations)),
     )

@@ -328,7 +328,15 @@ def test_production_routes_remain_public_without_auth_infrastructure(app, monkey
         }
         spec = public_client.get("/openapi.json").json()
 
-    assert set(spec["paths"]) == {"/info", "/health", "/auth/token", "/experiments"}
+    assert set(spec["paths"]) == {
+        "/info",
+        "/health",
+        "/auth/token",
+        "/experiments",
+        "/experiments/{id}/metrics",
+        "/experiments/{id}/final",
+        "/models/compare",
+    }
     for path in ("/info", "/health", "/auth/token"):
         assert all(
             "security" not in operation for operation in spec["paths"][path].values()

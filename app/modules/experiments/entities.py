@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 
 ExperimentStatus = Literal["pending", "running", "completed", "failed"]
+VersionStatus = Literal["baseline", "accepted", "rejected"]
 StoppingMode = Literal["max_iterations", "auto"]
 MIN_ITERATIONS = 1
 MAX_ITERATIONS = 5
@@ -16,6 +17,18 @@ class ExperimentUnavailable(Exception):
 
 class ExperimentBusy(Exception):
     """The active experiment slot is already occupied."""
+
+
+class ExperimentNotFound(Exception):
+    """The requested experiment or version is unavailable to this owner."""
+
+
+class ResultNotPublished(Exception):
+    """The experiment has not published the requested result."""
+
+
+class ArtifactIntegrityError(Exception):
+    """A published artifact is missing, malformed, or outside its allowed location."""
 
 
 class SampleSizeExceeded(Exception):
@@ -60,11 +73,11 @@ class VersionResult:
     key: str
     parent_key: str | None
     iteration: int
-    status: Literal["baseline", "accepted", "rejected"]
+    status: VersionStatus
     agent_path: str
-    runner_results_path: str
-    evaluation_results_path: str
-    evaluation_summary_path: str
+    runner_results_path: str | None
+    evaluation_results_path: str | None
+    evaluation_summary_path: str | None
     patch_path: str | None
     metrics: dict[str, MetricSummary]
     target_metric_value: float | None
@@ -83,6 +96,23 @@ class ExperimentResult:
     final_agent_path: str
     report_path: str
     versions: tuple[VersionResult, ...]
+
+
+@dataclass(frozen=True)
+class StoredVersion:
+    version_id: str
+    parent_version_id: str | None
+    result: VersionResult
+
+
+@dataclass(frozen=True)
+class StoredExperiment:
+    owner_id: str
+    record: ExperimentRecord
+    work_dir: str
+    versions: tuple[StoredVersion, ...] = ()
+    report_path: str | None = None
+    final_agent_path: str | None = None
 
 
 class ExperimentStore(Protocol):
@@ -123,4 +153,16 @@ class ExperimentStore(Protocol):
         limit: int,
     ) -> tuple[list[ExperimentRecord], int]:
         """Return the owner's page and total after filtering, ordered by created_at and ID descending."""
+        ...
+
+    def get_experiment(
+        self, owner_id: str, experiment_id: str
+    ) -> StoredExperiment | None:
+        """Return owned metadata and its published versions as a detached snapshot."""
+        ...
+
+    def get_experiment_by_version(
+        self, owner_id: str, version_id: str
+    ) -> StoredExperiment | None:
+        """Find the owned experiment containing the physical version and return its snapshot."""
         ...

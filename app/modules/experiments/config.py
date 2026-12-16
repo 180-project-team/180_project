@@ -26,6 +26,15 @@ def get_data_root() -> Path:
     ).resolve()
 
 
+def get_artifact_root() -> Path:
+    try:
+        return Path(
+            os.environ.get("ARTIFACT_ROOT") or PROJECT_ROOT / "runs" / "experiments"
+        ).resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ExperimentUnavailable from exc
+
+
 def load_question_count(data_root: Path) -> int | None:
     """Count questions in the deployed 2Wiki profile when its files are present."""
     try:
@@ -66,9 +75,7 @@ def load_runtime(data_root: Path) -> ExperimentRuntime:
         agent = Path(os.environ["AGENT_ROOT"]).resolve(strict=True)
         # Preserve virtualenv interpreter symlinks.
         skim_python = Path(os.environ["SKIM_PYTHON"]).absolute()
-        artifact_root = Path(
-            os.environ.get("ARTIFACT_ROOT") or PROJECT_ROOT / "runs" / "experiments"
-        ).resolve()
+        artifact_root = get_artifact_root()
         model = os.environ["LLM_MODEL"].strip()
         base_url = os.environ["LLM_BASE_URL"].strip()
         endpoint = urlsplit(base_url)
