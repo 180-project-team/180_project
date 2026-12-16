@@ -66,6 +66,29 @@ def forward_endpoint(base_url: str) -> str | None:
     return base_url.rstrip("/")
 
 
+def load_model_endpoint() -> tuple[str, str, str]:
+    """Validate the effective Skim endpoint and return model, base URL and key."""
+    model = os.environ.get("LLM_MODEL", "").strip()
+    endpoint = forward_endpoint(os.environ.get("LLM_BASE_URL", "").strip())
+    if not model or endpoint is None:
+        raise ExperimentUnavailable
+
+    api_key = os.environ.get("LLM_API_KEY") or "EMPTY"
+    # Skim 4794575 checks these prefixes before its OpenAI-compatible backend.
+    # OpenRouter model IDs are provider-qualified and use the explicit endpoint.
+    model_name = model.lower()
+    if model_name.startswith(("gpt-", "o1", "o3", "o4", "chatgpt")):
+        if endpoint != "https://api.openai.com/v1":
+            raise ExperimentUnavailable
+    elif model_name.startswith("gemini"):
+        if (
+            endpoint != "https://generativelanguage.googleapis.com/v1beta/openai"
+            or os.environ.get("GEMINI_API_KEY") != api_key
+        ):
+            raise ExperimentUnavailable
+    return model, endpoint, api_key
+
+
 def load_question_count(data_root: Path) -> int | None:
     """Count questions in the deployed 2Wiki profile when its files are present."""
     try:
@@ -99,13 +122,10 @@ class ExperimentRuntime:
     request_timeout: float
     skim_revision: str | None
 
-    def skim_profile(self) -> SkimProfile | None:
-        endpoint = forward_endpoint(self.base_url)
-        if endpoint is None:
-            return None
+    def skim_profile(self) -> SkimProfile:
         return SkimProfile(
             model=self.model,
-            api_base=endpoint,
+            api_base=self.base_url,
             max_steps=self.config.max_steps,
             question_timeout=self.config.question_timeout,
             skim_revision=self.skim_revision,
@@ -115,20 +135,15 @@ class ExperimentRuntime:
 def load_runtime(data_root: Path) -> ExperimentRuntime:
     from app.modules.orchestrator.entities import ExperimentConfig
 
+    model, base_url, api_key = load_model_endpoint()
     try:
         agent = Path(os.environ["AGENT_ROOT"]).resolve(strict=True)
         skim_python = get_skim_python()
         artifact_root = get_artifact_root()
-        model = os.environ["LLM_MODEL"].strip()
-        base_url = os.environ["LLM_BASE_URL"].strip()
-        endpoint = urlsplit(base_url)
         request_timeout = float(os.environ.get("LLM_TIMEOUT_SECONDS", "180"))
         if (
             not (agent / "agent_search" / "__init__.py").is_file()
             or artifact_root.is_relative_to(agent)
-            or not model
-            or endpoint.scheme not in ("http", "https")
-            or not endpoint.hostname
             or not math.isfinite(request_timeout)
             or request_timeout <= 0
         ):
@@ -157,7 +172,7 @@ def load_runtime(data_root: Path) -> ExperimentRuntime:
         artifact_root=artifact_root,
         model=model,
         base_url=base_url,
-        api_key=os.environ.get("LLM_API_KEY") or "EMPTY",
+        api_key=api_key,
         request_timeout=request_timeout,
         skim_revision=os.environ.get("SKIM_REVISION") or None,
     )

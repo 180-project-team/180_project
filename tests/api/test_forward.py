@@ -456,6 +456,30 @@ def test_forward_without_history_adapter_returns_503_before_launch(
 
 
 @pytest.mark.parametrize(
+    ("model", "endpoint"),
+    [
+        ("gpt-4o-mini", "http://127.0.0.1:8001/v1"),
+        ("gemini-2.5-flash", "https://openrouter.ai/api/v1"),
+    ],
+)
+def test_incompatible_model_never_reaches_experiment_or_forward_worker(
+    client, store, adapter, history, monkeypatch, model, endpoint
+):
+    experiment = store.published.records["alice", "one"]
+    profile = replace(PROFILE, model=model, api_base=endpoint)
+    store.add_published(replace(experiment, skim_profile=profile))
+    monkeypatch.setenv("LLM_MODEL", model)
+    monkeypatch.setenv("LLM_BASE_URL", endpoint)
+
+    for response in (launch(client), forward(client)):
+        assert response.status_code == 503
+        assert (
+            endpoint not in response.text and "fixture-model-key" not in response.text
+        )
+    assert not store.events and not adapter.events and not history.attempts
+
+
+@pytest.mark.parametrize(
     "kind", ["profile", "unpublished_version", "model", "endpoint", "revision"]
 )
 def test_forward_rejects_an_unavailable_or_incompatible_version(

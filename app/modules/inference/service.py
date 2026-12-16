@@ -14,6 +14,7 @@ from app.modules.experiments.config import (
     forward_endpoint,
     get_artifact_root,
     get_skim_python,
+    load_model_endpoint,
 )
 from app.modules.experiments.entities import (
     ArtifactIntegrityError,
@@ -97,10 +98,7 @@ def _resolve_launch(experiment: StoredExperiment, version: StoredVersion) -> _La
     ):
         raise ArtifactIntegrityError
 
-    deployed_model = os.environ.get("LLM_MODEL", "").strip()
-    deployed_endpoint = forward_endpoint(os.environ.get("LLM_BASE_URL", "").strip())
-    if not deployed_model or deployed_endpoint is None:
-        raise ExperimentUnavailable
+    deployed_model, deployed_endpoint, api_key = load_model_endpoint()
     if (
         deployed_model != profile.model
         or deployed_endpoint != profile.api_base
@@ -136,7 +134,7 @@ def _resolve_launch(experiment: StoredExperiment, version: StoredVersion) -> _La
         index_dir=index_dir,
         python=python,
         profile=profile,
-        api_key=os.environ.get("LLM_API_KEY") or "EMPTY",
+        api_key=api_key,
     )
 
 
