@@ -39,10 +39,11 @@ sh docker/verify.sh
 ```
 
 Скрипт собирает образ, поднимает PostgreSQL 16 и запускает Skim на одном
-тестовом документе без вызовов LLM. Затем пересоздаёт контейнеры, проверяет
-идентификатор кластера, индекс Lucene и сохранённый ответ Runner. Скрипт
-использует случайное имя проекта Compose и удаляет свои тестовые тома при выходе.
-Рабочий `.env` для этой проверки не нужен.
+документе без вызовов LLM. После пересоздания контейнеров проверяет
+идентификатор кластера, индекс Lucene и ответ Runner. Затем проверяет CLI
+пайплайна, Swagger, 12 операций OpenAPI, обязательность авторизации и текущий
+ответ `/health`. Скрипт использует отдельный проект Compose, случайный порт
+на localhost и удаляет свои тестовые тома при выходе. Рабочий `.env` не нужен.
 
 #### Постоянное окружение
 
@@ -61,8 +62,10 @@ docker compose run --rm app check
 файле сама по себе пароль БД не меняет. Не публикуйте `.env` и полный вывод
 `docker compose config` с подставленными секретами.
 
-По умолчанию `app` выполняет `check`, печатает `OK` и путь к `results.jsonl`,
-затем завершает работу. Проверка выполняется от UID 10001. Образ содержит
+Переменная `APP_MODE` выбирает режим для `docker compose up`. Явная команда
+`docker compose run --rm app …` имеет приоритет. По умолчанию `app` выполняет
+`check`, печатает `OK` и путь к `results.jsonl`, затем завершает работу.
+Контейнер работает от UID 10001. Образ содержит
 Python 3.12, JDK 21, Git, зависимости из `uv.lock` и отдельное CPU-окружение
 для [Skim 0.3.0](https://github.com/ielab/skim-search-agent/tree/4794575e5de52251e97b3dd6bb1482f3b142a960).
 Внешний агент запускается через `app.modules.runner` со стратегией `sieve_bm25`.
@@ -80,8 +83,15 @@ Skim и модули пайплайна используют одну модел
   Модель должна быть запущена на хосте и доступна из сети Docker.
 - Для OpenRouter укажите `https://openrouter.ai/api/v1`, идентификатор модели
   (например, `qwen/qwen3-30b-a3b-instruct-2507`) и ключ. Запросы могут быть платными.
-  Для прокси используйте полное имя модели с префиксом провайдера. Имена вида
-  `gpt-*` и `gemini-*` Skim может отправить напрямую соответствующему провайдеру.
+  Для прокси используйте полное имя с префиксом провайдера, например `openai/gpt-4o-mini`.
+- Для имён с префиксом `gpt-`, `o1`, `o3`, `o4` или `chatgpt` API требует
+  `https://api.openai.com/v1`. Для `gemini*` укажите
+  `https://generativelanguage.googleapis.com/v1beta/openai` и одинаковые
+  `GEMINI_API_KEY` и `LLM_API_KEY`. Не включайте ключи и параметры запроса в URL.
+
+Проверить загрузку CLI без обращения к модели можно командой
+`docker compose run --rm app pipeline --help`. Следующая команда оптимизации
+уже обращается к выбранной модели.
 
 ```sh
 docker compose run --rm app pipeline --num-questions 4 --batch-size 2 --max-workers 2
@@ -96,27 +106,69 @@ docker compose run --rm app ls /var/lib/project/experiments
 Локальный пайплайн пока сохраняет результаты в файлы. Остановить окружение
 с сохранением всех трёх томов можно командой `docker compose down`.
 
-#### API после интеграции с FastAPI и Alembic
+#### Проверка FastAPI до подключения адаптеров PostgreSQL
 
-Режим `APP_MODE=api` потребует `run_server.py` с объектом `app`, `alembic.ini`,
-миграций, зависимостей сервиса в `uv.lock` и идемпотентной команды создания
-пользователя. В текущей ветке эти компоненты ещё не подключены.
-Укажите в `.env` значения `JWT_SECRET`, `DEMO_USERNAME`, `DEMO_PASSWORD`
-и имя Python-модуля в `SEED_MODULE`. Модуль должен читать логин и пароль
-из окружения. Для SQLAlchemy используется `DATABASE_URL` с драйвером psycopg.
-Пароль передаётся через `PGPASSWORD` отдельно от URL.
-
-После готовности БД [скрипт запуска](docker/entrypoint.sh) последовательно
-выполнит `alembic upgrade head`, `python -m "$SEED_MODULE"` и запустит один
-процесс Uvicorn. Ошибка подготовки прерывает запуск. При стандартном
-`APP_PORT=8000` Swagger будет доступен на [localhost:8000/docs](http://localhost:8000/docs).
+После настройки `POSTGRES_PASSWORD` запустите `api-check`. Compose дождётся
+готовности PostgreSQL. [Скрипт запуска](docker/entrypoint.sh) пропустит
+миграции и создание пользователя и запустит `run_server:app` с одним worker
+Uvicorn. В обоих режимах API сервер получает `APP_MODE=api` и требует непустой
+`JWT_SECRET`. Для разовой проверки можно сгенерировать его без изменения `.env`.
 
 ```sh
-APP_MODE=api docker compose up --build -d
-docker compose logs app
-curl -fsS http://localhost:8000/health
-curl -fsS http://localhost:8000/info
+JWT_SECRET="$(openssl rand -hex 32)" APP_MODE=api-check docker compose up --build -d --wait app
+curl -fsS http://127.0.0.1:8000/info
+curl -i http://127.0.0.1:8000/health
 ```
+
+Порт опубликован только на `127.0.0.1`. При `APP_PORT=8000` доступны
+[Swagger UI](http://127.0.0.1:8000/docs) и [OpenAPI](http://127.0.0.1:8000/openapi.json).
+При другом порте замените `8000` в ссылках и командах.
+
+| Режим | Что проверяет Docker |
+|---|---|
+| `check`, `pipeline` | HTTP-проверка пропускается. Результат команды определяет код завершения. |
+| `api-check` | Ответ `/openapi.json` подтверждает запуск HTTP-сервера. |
+| `api` | Для готовности нужен успешный ответ `/health`. |
+
+Сейчас `GET /health` возвращает **503** с `app="ok"`, `database="unavailable"`
+и `status="unavailable"` даже при успешном `pg_isready`. В
+[провайдерах](app/api/dependencies/providers.py) пока нет проверки БД и хранилищ.
+Вход по корректно заполненной форме возвращает `503`, защищённые маршруты без
+токена возвращают `401`. Запуск экспериментов и forward через API пока недоступен.
+В `/info` указан только `max_iterations`. Режим `auto` отключён отдельно до
+реализации серверного лимита.
+
+API читает 2Wiki из `DATA_ROOT=/data/2wiki`. Без датасета `/info` вернёт
+`available_questions: null`. Снимки входов и `skim_indexes` каждого эксперимента
+хранятся в его каталоге под `ARTIFACT_ROOT=/var/lib/project/experiments`.
+Отдельный `INDEX_ROOT=/var/lib/project/indexes` используют `check` и CLI.
+Образ задаёт `AGENT_ROOT=/opt/skim`, `SKIM_PYTHON=/opt/skim-venv/bin/python`
+и фиксирует `SKIM_REVISION` для проверки совместимости версий при forward.
+
+#### Полный запуск после интеграции PostgreSQL
+
+1. Подключите три хранилища, восстановление прерванных экспериментов и
+   проверку БД по [контракту API](docs/API_INTEGRATION.md). Согласуйте драйвер
+   и зависимости миграций, обновите `uv.lock`. Compose передаёт `DATABASE_URL`
+   для psycopg и пароль отдельно через `PGPASSWORD`.
+2. Проверьте наличие в образе `alembic.ini`, миграций и идемпотентного модуля
+   создания пользователя. Укажите в `.env` постоянный случайный `JWT_SECRET`,
+   `DEMO_USERNAME`, `DEMO_PASSWORD` и имя Python-модуля в `SEED_MODULE`.
+3. Завершите предыдущий экземпляр перед запуском следующего. Допуск тяжёлых
+   задач и восстановление рассчитаны на один экземпляр с одним worker.
+
+```sh
+docker compose stop app
+APP_MODE=api docker compose up --build -d --wait app
+curl -fsS http://127.0.0.1:8000/health
+```
+
+В режиме `api` перед Uvicorn выполняются `alembic upgrade head` и
+`python -m "$SEED_MODULE"`. Ошибка любого шага прерывает запуск. До появления
+миграций этот режим завершится с ошибкой. После подключения адаптеров обновите
+ожидания в `docker/verify.sh` и проверьте `/health` с доступной и недоступной
+БД, вход, изоляцию пользователей, восстановление задач и сохранность истории
+и артефактов при пересоздании контейнеров.
 
 ### Локальное окружение
 
@@ -126,7 +178,7 @@ curl -fsS http://localhost:8000/info
 
 ```shell
 uv sync --locked
-uv run --locked python -m unittest discover -s tests -v
+uv run --locked python -m pytest -q
 uv run --locked python -m examples.diagnose_runner
 ```
 

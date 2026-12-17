@@ -44,4 +44,3 @@ COPY . .
 USER 10001:10001
 EXPOSE 8000
 ENTRYPOINT ["/bin/sh", "docker/entrypoint.sh"]
-CMD ["check"]

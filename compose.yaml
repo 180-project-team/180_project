@@ -17,7 +17,6 @@ services:
   app:
     build: .
     init: true
-    command: ["${APP_MODE:-check}"]
     depends_on:
       db:
         condition: service_healthy
@@ -26,6 +25,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8000}:8000"
     environment:
+      APP_MODE: ${APP_MODE:-check}
       # libpq reads the password separately, including special characters.
       DATABASE_URL: postgresql+psycopg://project180@db:5432/project180
       PGHOST: db
@@ -35,12 +35,29 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-qwen3:8b}
       LLM_API_KEY: ${LLM_API_KEY:-EMPTY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-180}
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_SECONDS:-180}
       JWT_SECRET: ${JWT_SECRET:-}
       DEMO_USERNAME: ${DEMO_USERNAME:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       SEED_MODULE: ${SEED_MODULE:-}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from pathlib import Path
+          from urllib.request import urlopen
+          mode = Path("/tmp/project180-mode").read_text().strip()
+          if mode in ("api", "api-check"):
+              path = "health" if mode == "api" else "openapi.json"
+              urlopen(f"http://127.0.0.1:8000/{path}", timeout=3).close()
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     volumes:
       - type: bind
         source: ${HOST_DATA_DIR:-./data}
