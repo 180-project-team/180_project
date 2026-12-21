@@ -5,6 +5,7 @@
 ## HTTP API
 
 [Пошаговый запуск и примеры запросов](RUN_EXPERIMENT.md) рассчитаны на Docker Compose.
+[Справочник публичного API](API.md) содержит клиентский сценарий и примеры ответов.
 Схема запущенного сервиса доступна по `/openapi.json`, Swagger UI — по `/docs`.
 В [маршрутизаторе](../app/api/router.py) подключены пять групп, всего 13 операций.
 По умолчанию запросы с телом и ответы используют JSON. Исключения — форма
@@ -39,18 +40,19 @@
 | Метод и путь | Вход | Результат |
 |---|---|---|
 | `POST /experiments` | Тело `ExperimentCreate`, см. ниже | `202` с `experiment_id` и `status="pending"`. Выполнение фоновое. |
-| `GET /experiments` | Необязательные `id` (непустая строка), `status` (`pending`, `running`, `completed`, `failed`), `target_metric`, `skip`, `limit` | `200`, страница элементов `ExperimentSummary`. Фильтр `id` также возвращает страницу. |
+| `GET /experiments` | Необязательные `id` (непустая строка), `status` (`pending`, `running`, `completed`, `failed`), `target_metric`, `offset`, `limit` | `200`, страница элементов `ExperimentSummary`. Фильтр `id` также возвращает страницу. |
 | `GET /experiments/{id}/metrics` | ID эксперимента, необязательные `version_id` и `version_status` (`baseline`, `accepted`, `rejected`) | `200`, `ExperimentMetrics` с версиями и итерациями. |
 | `GET /experiments/{id}/final` | ID эксперимента | `200`, `application/zip` из `final_agent/` только для `completed` с опубликованной итоговой версией. |
 | `GET /models/compare` | Обязательные `version_a`, `version_b`, необязательная `metric` | `200`, `ModelComparison` с оценками и разницей промптов. |
 | `POST /forward` | `version_id` и строка `question` (1–4096 символов после обрезки крайних пробелов) | `200` после выполнения, поля `call_id`, `version_id`, `duration_ms`, `answer`. |
-| `GET /history` | Необязательные `version_id`, `status` (`ok` или `error`), `skip`, `limit` | `200`, страница вызовов. У элемента есть поля ответа forward, а также `question`, `status`, `error` и `created_at`. При ошибке `answer=null`. |
+| `GET /history` | Необязательные `version_id`, `status` (`ok` или `error`), `offset`, `limit` | `200`, страница вызовов. У элемента есть поля ответа forward, а также `question`, `status`, `error` и `created_at`. При ошибке `answer=null`. |
 | `GET /stats` | — | `200`, поля `count`, `success_count`, `error_count`, `mean_ms`, `p50_ms`, `p90_ms`, `p95_ms`, `p99_ms`. |
 | `DELETE /history` | — | `204` без тела, в том числе при пустой истории. Удаляет все записи вызовов владельца. |
 
-У обеих страниц поля `items`, `total`, `skip` (от 0, по умолчанию 0),
-`limit` (1–100, по умолчанию 10). Нулевая выборка после фильтров даёт
-`items=[]` и `total=0`. Отдельного `GET /experiments/{id}` нет.
+У обеих страниц есть `items`, `total`, `offset` (от 0, по умолчанию 0)
+и `limit` (1–100, по умолчанию 10). Устаревший `skip` используется в запросе
+при отсутствии `offset` и дублирует его в ответе. Нулевая выборка после фильтров
+даёт `items=[]` и `total=0`. Отдельного `GET /experiments/{id}` нет.
 
 ### Конфигурация, версии и итерации
 
@@ -272,6 +274,17 @@ class ForwardStore(Protocol):
 Внешние ключи удаляют связанные записи при удалении пользователя или эксперимента;
 файлы при этом не удаляются. `DELETE /history` очищает только историю владельца.
 
+## Обработка запроса истории
+
+При `GET /history?status=ok&limit=10&offset=0` зависимость `get_current_user`
+проверяет JWT и передаёт маршруту пользователя. Общая зависимость
+`get_pagination` валидирует параметры страницы. Через `Depends` и
+`get_session_factory` репозиторий `SQLAlchemyForwardStore` получает фабрику
+сессий из lifespan приложения. Маршрут передаёт идентификатор пользователя,
+фильтры и параметры страницы в `InferenceService`, который запрашивает строки
+у репозитория. Схема Pydantic `ForwardHistoryResponse` описывает JSON-ответ
+в OpenAPI. Устаревшее поле `skip` дублирует публичный `offset`.
+
 
 ## Окружение и модельный endpoint
 
@@ -307,7 +320,11 @@ sh docker/test_db.sh
 sh docker/verify.sh
 ```
 
-Первый скрипт проверяет миграции и репозитории в отдельной тестовой БД. Второй проверяет инфраструктуру, постоянство томов, HTTP, регистрацию и доступность PostgreSQL без платных запросов к модели.
+Первый скрипт проверяет миграции и репозитории в отдельной тестовой БД. Второй
+проверяет инфраструктуру, постоянство томов, HTTP, регистрацию и доступность
+PostgreSQL. Он также проверяет, что без действительного JWT история сохраняется,
+а после удаления и пересоздания контейнеров через API видна только сохранённая
+история второго пользователя. Оба скрипта работают без вызовов модели.
 
 ## Проверки при интеграции
 

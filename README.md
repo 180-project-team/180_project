@@ -25,9 +25,10 @@
 | Задача | Где искать |
 |---|---|
 | Развернуть сервис и получить первый результат | [Запуск эксперимента через Docker Compose, Swagger или терминал](docs/RUN_EXPERIMENT.md) |
+| Подключить HTTP-клиент | [Справочник публичного API](docs/API.md) |
 | Подготовить локальное окружение и проверить L1 без модели | [Установка и проверки](INSTALL.md) |
 | Разобраться в модулях и точках входа | [Структура проекта](docs/PROJECT_STRUCTURE.md) |
-| Подключить клиент или хранилище | [Контракт API, PostgreSQL и восстановление](docs/API_INTEGRATION.md) |
+| Подключить хранилище | [Контракт API, PostgreSQL и восстановление](docs/API_INTEGRATION.md) |
 | Интерпретировать оценки и решение по патчу | [Evaluator](docs/evaluator.md), [параллельные батчи](#параллельные-батчи) |
 | Проследить путь от траектории до правки | [Архитектура Diagnostics](docs/diagnostics.md), [форматы и примеры](app/modules/diagnostics/README.md), [Optimizer L1](docs/prompt_optimizer.md), [контракт L1](docs/prompt_optimizer_interface.md) |
 | Изучить планы развития | [Проект оболочки](docs/service_shell.md), [структурный оптимизатор L2](docs/structural_optimizer.md), [кодовый оптимизатор L3](docs/code_optimizer.md) |
@@ -71,9 +72,12 @@ sh docker/verify.sh
 Скрипт собирает образ, поднимает PostgreSQL 16 и запускает Skim на одном
 документе без вызовов LLM. После пересоздания контейнеров проверяет
 идентификатор кластера, индекс Lucene и ответ Runner. Затем проверяет CLI
-пайплайна, Swagger, 13 операций OpenAPI, регистрацию, вход, чтение истории
-и `/health` с доступной и недоступной БД. Скрипт использует отдельный проект Compose, случайный порт
-на localhost и удаляет свои тестовые тома при выходе. Рабочий `.env` не нужен.
+пайплайна, Swagger, 13 операций OpenAPI, регистрацию, вход и `/health` с
+доступной и недоступной БД. Сценарий `DELETE /history` проверяет сохранность
+обеих тестовых историй при ответах `401`, удаление истории владельца при ответе
+`204` и состояние обеих историй через API после пересоздания контейнеров.
+Скрипт использует отдельный проект Compose, случайный порт на localhost и
+удаляет свои тестовые тома при выходе. Рабочий `.env` не нужен.
 
 Отдельные интеграционные тесты репозиториев и миграций без LLM:
 
@@ -115,9 +119,27 @@ Python 3.12, JDK 21, Git, зависимости из `uv.lock` и отдель�
 
 #### Оптимизация на 2Wiki
 
-Поместите `selected_documents.jsonl` и `selected_questions_expanded.jsonl` в
-`data/2wiki/`. Для другого расположения укажите в `HOST_DATA_DIR` родительский
-каталог папки `2wiki`. Контейнер читает его через `/data` с правами только на чтение.
+Для запуска эксперимента запросите у команды проекта подготовленный архив
+`2wiki_checkpoint4.zip`. Публичная ссылка на архив в репозитории отсутствует.
+После получения архива распакуйте его из корня проекта. Если файл сохранён в
+другом каталоге, укажите его фактический путь.
+
+```sh
+mkdir -p data/2wiki
+unzip ~/Downloads/2wiki_checkpoint4.zip -d data/2wiki
+```
+
+Для эксперимента нужны два файла непосредственно в каталоге `data/2wiki/`.
+
+```text
+data/
+└── 2wiki/
+    ├── selected_documents.jsonl
+    └── selected_questions_expanded.jsonl
+```
+
+Для другого расположения укажите в `HOST_DATA_DIR` родительский каталог папки
+`2wiki`. Контейнер читает его через `/data` с правами только на чтение.
 
 Skim и модули пайплайна используют одну модель. В `.env` задайте
 `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` и при необходимости `LLM_TIMEOUT_SECONDS`.
@@ -172,9 +194,24 @@ docker compose up --build -d --wait
 curl -fsS http://127.0.0.1:8000/health
 ```
 
-Перед запуском Uvicorn автоматически выполняются `alembic upgrade head` и
-`python -m app.db.seed`. Seed создаёт пользователя только при его отсутствии:
-смена `DEMO_PASSWORD` не меняет пароль уже созданного аккаунта.
+При доступной PostgreSQL `GET /health` возвращает `200 OK` и следующий JSON.
+
+```json
+{"status": "ok", "app": "ok", "database": "ok"}
+```
+
+В режиме `api` штатный Docker entrypoint автоматически применяет миграции и
+создаёт начального пользователя перед запуском Uvicorn. Для ручного выполнения
+этих шагов из того же окружения используйте следующие команды.
+
+```sh
+docker compose up -d --wait db
+docker compose run --rm app python -m alembic upgrade head
+docker compose run --rm app python -m app.db.seed
+```
+
+Seed создаёт пользователя только при его отсутствии. Пароль существующего
+аккаунта сохраняется при смене `DEMO_PASSWORD`.
 
 Порт опубликован только на `127.0.0.1`. При `APP_PORT=8000` доступны
 [Swagger UI](http://127.0.0.1:8000/docs) и [OpenAPI](http://127.0.0.1:8000/openapi.json).
@@ -214,6 +251,29 @@ curl -fsS http://127.0.0.1:8000/health
 Одновременно выполняется один эксперимент или forward. Через API доступен
 `max_iterations` от 1 до 5; `auto` пока отключён до введения серверного лимита.
 
+#### Фильтрация и пагинация
+
+Подставьте в переменную `TOKEN` значение `access_token`, полученное от
+`POST /auth/token`. Следующие запросы показывают две последовательные страницы
+экспериментов и первую страницу успешных вызовов.
+
+```sh
+curl -fsS -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:8000/experiments?status=completed&target_metric=fact_recall&limit=2&offset=0'
+curl -fsS -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:8000/experiments?status=completed&target_metric=fact_recall&limit=2&offset=2'
+curl -fsS -H "Authorization: Bearer $TOKEN" \
+  'http://127.0.0.1:8000/history?status=ok&limit=10&offset=0'
+```
+
+`GET /experiments` учитывает фильтры `id`, `status` и `target_metric`,
+а `GET /history` — `version_id` и `status`. Для обоих маршрутов `total`
+содержит количество записей текущего пользователя после фильтрации, а `items`
+содержит текущую страницу. По умолчанию `offset=0` и `limit=10`. Допустимые
+значения `limit` — от 1 до 100. Отрицательный `offset` и выход `limit` за
+границы диапазона дают `422`. Устаревший `skip` принимается при отсутствии
+`offset` и пока дублирует `offset` в ответе.
+
 #### Хранение данных
 
 - `pgdata`: PostgreSQL (`users`, `experiments`, `agent_versions`, `forward_history`).
@@ -239,7 +299,8 @@ curl -fsS http://127.0.0.1:8000/health
 
 ```shell
 uv sync --locked
-uv run --locked python -m pytest -q
+uv run --locked python -m pytest -q tests/api
+uv run --locked python -m pytest -q tests --ignore=tests/api --ignore=tests/db
 uv run --locked python -m examples.diagnose_runner
 ```
 

@@ -141,7 +141,7 @@ def list_experiments(
             experiment_id=experiment_id,
             status=experiment_status,
             target_metric=target_metric,
-            skip=page.skip,
+            skip=page.offset,
             limit=page.limit,
         )
     except ExperimentUnavailable:
@@ -149,7 +149,7 @@ def list_experiments(
     return ExperimentPage(
         items=[ExperimentSummary.model_validate(item) for item in items],
         total=total,
-        skip=page.skip,
+        offset=page.offset,
         limit=page.limit,
     )
 

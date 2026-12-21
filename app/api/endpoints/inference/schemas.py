@@ -4,6 +4,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.api.dependencies.pagination import PaginationResponse
 from app.api.endpoints.experiments.schemas import ArtifactId
 from app.modules.inference.entities import ForwardError, ForwardStatus
 
@@ -44,13 +45,8 @@ class ForwardHistoryItem(_CallResponse):
     created_at: AwareDatetime
 
 
-class ForwardHistoryResponse(BaseModel):
+class ForwardHistoryResponse(PaginationResponse):
     items: list[ForwardHistoryItem]
-    total: int = Field(
-        ge=0, description="Количество записей после фильтрации, до пагинации."
-    )
-    skip: int = Field(ge=0)
-    limit: int = Field(ge=1, le=100)
 
 
 class ForwardStatsResponse(BaseModel):

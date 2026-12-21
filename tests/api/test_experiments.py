@@ -356,13 +356,20 @@ def test_routes_require_authentication_and_show_oauth2(client):
     endpoints = api_spec["paths"]["/experiments"]
     assert endpoints["post"]["security"] and endpoints["get"]["security"]
     assert "202" in endpoints["post"]["responses"]
-    assert {p["name"] for p in endpoints["get"]["parameters"]} == {
+    params = {p["name"]: p for p in endpoints["get"]["parameters"]}
+    assert params.keys() == {
         "id",
         "status",
         "target_metric",
+        "offset",
         "skip",
         "limit",
     }
+    assert params["offset"]["schema"]["anyOf"][0]["minimum"] == 0
+    assert params["skip"]["deprecated"] is True
+    page_schema = api_spec["components"]["schemas"]["ExperimentPage"]["properties"]
+    assert page_schema["offset"]["minimum"] == 0
+    assert page_schema["skip"]["deprecated"] is True
 
 
 @pytest.mark.parametrize(
@@ -716,18 +723,42 @@ def test_history_filters_and_pages_by_owner_with_stable_order(client, store):
     def fetch(query="", owner="alice"):
         return client.get(f"/experiments{query}", headers=headers(owner)).json()
 
-    page = fetch("?status=completed&target_metric=faithfulness&skip=1&limit=1")
-    assert (page["total"], page["skip"], page["limit"]) == (2, 1, 1)
-    assert [item["experiment_id"] for item in page["items"]] == ["1"]
+    filters = "?status=completed&target_metric=faithfulness&limit=1"
+    first = fetch(f"{filters}&offset=0")
+    second = fetch(f"{filters}&offset=1")
+    assert [item["experiment_id"] for item in first["items"] + second["items"]] == [
+        "3",
+        "1",
+    ]
+    assert (first["total"], first["offset"], first["limit"]) == (2, 0, 1)
+    assert (second["total"], second["offset"], second["limit"]) == (2, 1, 1)
+    assert fetch(f"{filters}&skip=1") == second
+    assert fetch(f"{filters}&offset=0&skip=1") == first
     assert [item["experiment_id"] for item in fetch()["items"]] == ["3", "2", "1"]
-    assert fetch("?id=4") == {"items": [], "total": 0, "skip": 0, "limit": 10}
+    assert fetch("?id=4") == {
+        "items": [],
+        "total": 0,
+        "offset": 0,
+        "skip": 0,
+        "limit": 10,
+    }
+    assert fetch(f"{filters}&offset=0", owner="bob")["total"] == 1
     assert fetch("?id=4", owner="bob")["total"] == 1
     assert fetch(owner="bob")["total"] == 1
 
 
 @pytest.mark.parametrize(
     "query",
-    ["skip=-1", "limit=0", "limit=101", "status=unknown", "target_metric=unknown"],
+    [
+        "offset=-1",
+        "offset=one",
+        "skip=-1",
+        "limit=0",
+        "limit=-1",
+        "limit=101",
+        "status=unknown",
+        "target_metric=unknown",
+    ],
 )
 def test_history_rejects_bad_query_parameters(client, query):
     assert client.get(f"/experiments?{query}", headers=headers()).status_code == 422

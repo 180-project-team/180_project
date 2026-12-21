@@ -5,6 +5,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from app.api.dependencies.pagination import PaginationResponse
 from app.common.metrics import METRIC_NAMES
 from app.modules.experiments.entities import (
     MAX_ITERATIONS,
@@ -89,11 +90,8 @@ class ExperimentSummary(BaseModel):
     current_iteration: int = 0
 
 
-class ExperimentPage(BaseModel):
+class ExperimentPage(PaginationResponse):
     items: list[ExperimentSummary]
-    total: int
-    skip: int
-    limit: int
 
 
 class MetricScore(BaseModel):

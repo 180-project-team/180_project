@@ -107,7 +107,7 @@ def list_history(
             user.id,
             version_id=version_id,
             status=call_status,
-            skip=page.skip,
+            skip=page.offset,
             limit=page.limit,
         )
     except ExperimentUnavailable as exc:
@@ -115,7 +115,7 @@ def list_history(
     return ForwardHistoryResponse(
         items=[ForwardHistoryItem.model_validate(call) for call in result.items],
         total=result.total,
-        skip=page.skip,
+        offset=page.offset,
         limit=page.limit,
     )
 

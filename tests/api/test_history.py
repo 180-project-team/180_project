@@ -20,7 +20,7 @@ from test_forward import history as history
 from test_forward import store as store
 
 CREATED_AT = datetime(2026, 12, 16, 9, tzinfo=UTC)
-EMPTY_HISTORY = {"items": [], "total": 0, "skip": 0, "limit": 10}
+EMPTY_HISTORY = {"items": [], "total": 0, "offset": 0, "skip": 0, "limit": 10}
 EMPTY_STATS = {
     "count": 0,
     "success_count": 0,
@@ -91,7 +91,7 @@ def test_offline_login_forward_history_stats_and_delete(client, adapter, monkeyp
     assert page_response.status_code == 200
     page = page_response.json()
     [item] = page["items"]
-    assert page == {"items": [item], "total": 1, "skip": 0, "limit": 10}
+    assert page == EMPTY_HISTORY | {"items": [item], "total": 1}
     created_at = datetime.fromisoformat(item.pop("created_at"))
     assert created_at.utcoffset() == timedelta(0)
     assert item == result | {
@@ -149,6 +149,7 @@ def test_history_filters_and_paginates_in_storage(client, history, monkeypatch):
         ),
         saved_call("call-4"),
         saved_call("call-5", version_id="one:iteration_001", status="error"),
+        saved_call("call-6", owner="bob", status="error"),
     ):
         history.save_call(call)
 
@@ -171,15 +172,23 @@ def test_history_filters_and_paginates_in_storage(client, history, monkeypatch):
         return list_calls(owner_id, **kwargs)
 
     monkeypatch.setattr(history, "list_calls", record_query)
-    filters = {"version_id": "one:baseline", "status": "error", "skip": 1, "limit": 1}
-    response = get_history(client, **filters)
-    assert response["total"] == 3 and response["skip"] == 1 and response["limit"] == 1
-    assert [call["call_id"] for call in response["items"]] == ["call-2"]
-    assert storage_calls == [("alice", filters)]
-    assert page_ids(version_id="one:baseline", status="error", skip=100, limit=1) == (
-        [],
-        3,
-    )
+    filters = {"version_id": "one:baseline", "status": "error", "limit": 2}
+    first = get_history(client, **filters, offset=0)
+    second = get_history(client, **filters, offset=2)
+    assert [call["call_id"] for call in first["items"] + second["items"]] == [
+        "call-3",
+        "call-2",
+        "call-1",
+    ]
+    assert (first["total"], first["offset"], first["limit"]) == (3, 0, 2)
+    assert (second["total"], second["offset"], second["limit"]) == (3, 2, 2)
+    assert storage_calls == [
+        ("alice", filters | {"skip": 0}),
+        ("alice", filters | {"skip": 2}),
+    ]
+    assert get_history(client, **filters, skip=2) == second
+    assert get_history(client, **filters, offset=0, skip=2) == first
+    assert page_ids(**filters, offset=100) == ([], 3)
 
 
 def test_history_and_stats_isolate_two_users(client, history, store, monkeypatch):
@@ -210,9 +219,12 @@ def test_history_and_stats_isolate_two_users(client, history, store, monkeypatch
         {"version_id": ""},
         {"version_id": "one/baseline"},
         {"status": "private-filter"},
+        {"offset": -1},
+        {"offset": "one"},
         {"skip": -1},
         {"skip": "one"},
         {"limit": 0},
+        {"limit": -1},
         {"limit": 101},
         {"limit": "1.5"},
     ],
@@ -376,12 +388,16 @@ def test_openapi_documents_history_and_statistics(client):
         assert operation["security"] == [{"OAuth2PasswordBearer": []}]
 
     history_schema = spec["paths"]["/history"]["get"]
-    params = {param["name"]: param["schema"] for param in history_schema["parameters"]}
-    assert params.keys() == {"version_id", "status", "skip", "limit"}
-    assert params["status"]["anyOf"][0]["enum"] == ["ok", "error"]
-    assert params["skip"]["default"] == 0 and params["skip"]["minimum"] == 0
-    assert params["limit"]["default"] == 10
-    assert params["limit"]["minimum"] == 1 and params["limit"]["maximum"] == 100
+    params = {param["name"]: param for param in history_schema["parameters"]}
+    assert params.keys() == {"version_id", "status", "offset", "skip", "limit"}
+    assert params["status"]["schema"]["anyOf"][0]["enum"] == ["ok", "error"]
+    assert params["offset"]["schema"]["anyOf"][0]["minimum"] == 0
+    assert params["skip"]["deprecated"] is True
+    limit = params["limit"]["schema"]
+    assert (limit["default"], limit["minimum"], limit["maximum"]) == (10, 1, 100)
+    page_schema = spec["components"]["schemas"]["ForwardHistoryResponse"]["properties"]
+    assert page_schema["offset"]["minimum"] == 0
+    assert page_schema["skip"]["deprecated"] is True
     assert history_schema["responses"].keys() == {"200", "401", "422", "503"}
 
     stats_schema = spec["paths"]["/stats"]["get"]
