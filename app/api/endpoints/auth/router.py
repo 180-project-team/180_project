@@ -1,8 +1,8 @@
-"""Issue access tokens from OAuth2 password form submissions."""
+"""Registration and access-token routes."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.api.dependencies.auth import (
@@ -11,12 +11,17 @@ from app.api.dependencies.auth import (
     authentication_unavailable,
 )
 from app.api.dependencies.providers import get_auth_service
-from app.api.endpoints.auth.schemas import TokenResponse
+from app.api.endpoints.auth.schemas import (
+    RegisterRequest,
+    RegisterResponse,
+    TokenResponse,
+)
 from app.api.validation import PublicValidationRoute
 from app.modules.auth.service import (
     AuthenticationFailed,
     AuthenticationUnavailable,
     AuthService,
+    UserAlreadyExists,
 )
 
 
@@ -52,3 +57,30 @@ def issue_token(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return TokenResponse(access_token=token)
+
+
+@router.post(
+    "/auth/register",
+    status_code=status.HTTP_201_CREATED,
+    response_model=RegisterResponse,
+    summary="Регистрация пользователя",
+    responses={
+        status.HTTP_409_CONFLICT: {"description": "Логин уже занят."},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": "Хранилище пользователей недоступно.",
+        },
+    },
+)
+def register(
+    data: RegisterRequest,
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> RegisterResponse:
+    try:
+        user = service.register(data.username, data.password)
+    except UserAlreadyExists:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Username already exists"
+        ) from None
+    except AuthenticationUnavailable:
+        raise authentication_unavailable() from None
+    return RegisterResponse(id=user.id, username=user.username)

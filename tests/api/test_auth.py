@@ -336,6 +336,7 @@ def test_production_routes_remain_public_without_auth_infrastructure(app, monkey
         ("get", "/info"),
         ("get", "/health"),
         ("post", "/auth/token"),
+        ("post", "/auth/register"),
         ("post", "/experiments"),
         ("get", "/experiments"),
         ("get", "/experiments/{id}/metrics"),
@@ -346,7 +347,7 @@ def test_production_routes_remain_public_without_auth_infrastructure(app, monkey
         ("get", "/stats"),
         ("delete", "/history"),
     }
-    for path in ("/info", "/health", "/auth/token"):
+    for path in ("/info", "/health", "/auth/token", "/auth/register"):
         assert all(
             "security" not in operation for operation in spec["paths"][path].values()
         )

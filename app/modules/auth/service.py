@@ -23,6 +23,10 @@ class AuthenticationUnavailable(Exception):
     """Authentication configuration or storage is unavailable."""
 
 
+class UserAlreadyExists(Exception):
+    """The username is already registered."""
+
+
 @dataclass(frozen=True)
 class UserAccount:
     id: str
@@ -41,6 +45,8 @@ class UserStore(Protocol):
     """Return canonical string IDs and raise AuthenticationUnavailable on storage failures."""
 
     def find_by_username(self, username: str) -> UserAccount | None: ...
+
+    def create_user(self, username: str, password_hash: str) -> UserAccount | None: ...
 
     def find_by_subject(self, subject: str) -> UserAccount | None:
         """Convert the subject to the DB ID type. Return None for invalid or unknown IDs."""
@@ -76,6 +82,14 @@ def _valid_subject(subject: object) -> TypeGuard[str]:
 class AuthService:
     users: UserStore | None
     secret: str | None = field(repr=False)
+
+    def register(self, username: str, password: str) -> CurrentUser:
+        account = self._require_store().create_user(
+            username, password_hash.hash(password)
+        )
+        if account is None:
+            raise UserAlreadyExists
+        return CurrentUser(id=account.id, username=account.username)
 
     def login(self, username: str, password: str) -> str:
         secret = self._require_secret()

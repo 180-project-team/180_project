@@ -63,6 +63,7 @@ assert {path: set(methods) for path, methods in paths.items()} == {
     "/info": {"get"},
     "/health": {"get"},
     "/auth/token": {"post"},
+    "/auth/register": {"post"},
     "/experiments": {"get", "post"},
     "/experiments/{id}/metrics": {"get"},
     "/experiments/{id}/final": {"get"},
@@ -75,5 +76,5 @@ get("/experiments", 401)
 assert json.loads(get("/health")) == {
     "status": "ok", "app": "ok", "database": "ok",
 }
-print("OK: pipeline CLI, Swagger, 12 operations, authentication required, /health 200 with PostgreSQL.")
+print("OK: pipeline CLI, Swagger, 13 operations, authentication required, /health 200 with PostgreSQL.")
 PY

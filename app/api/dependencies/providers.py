@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.db.repositories.users import SQLAlchemyUserStore
 from app.modules.auth.service import AuthService, UserStore
 from app.modules.experiments.config import load_question_count
 from app.modules.experiments.entities import ExperimentStore
@@ -43,9 +44,10 @@ def get_jwt_secret() -> str | None:
     return secret if secret and secret.strip() else None
 
 
-def get_user_store() -> UserStore | None:
-    """Supply the user lookup adapter when database integration is available."""
-    return None
+def get_user_store(
+    sessions: Annotated[sessionmaker[Session] | None, Depends(get_session_factory)],
+) -> UserStore | None:
+    return SQLAlchemyUserStore(sessions) if sessions is not None else None
 
 
 def create_experiment_store() -> ExperimentStore | None:
