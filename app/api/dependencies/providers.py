@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.repositories.experiments import SQLAlchemyExperimentStore
+from app.db.repositories.forward import SQLAlchemyForwardStore
 from app.db.repositories.users import SQLAlchemyUserStore
 from app.modules.auth.service import AuthService, UserStore
 from app.modules.experiments.config import load_question_count
@@ -61,9 +62,10 @@ def get_experiment_store(request: Request) -> ExperimentStore | None:
     return getattr(request.app.state, "experiment_store", None)
 
 
-def get_forward_store() -> ForwardStore | None:
-    """Supply the PostgreSQL forward_history adapter when integrated."""
-    return None
+def get_forward_store(
+    sessions: Annotated[sessionmaker[Session] | None, Depends(get_session_factory)],
+) -> ForwardStore | None:
+    return SQLAlchemyForwardStore(sessions) if sessions is not None else None
 
 
 def get_auth_service(
