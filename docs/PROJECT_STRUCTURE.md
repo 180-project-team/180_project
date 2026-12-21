@@ -1,6 +1,6 @@
 # Структура проекта 180
 
-В репозитории реализован локальный pipeline оптимизации промптов L1. Он запускает
+Pipeline оптимизации промптов L1 доступен локально и через FastAPI. Он запускает
 агента, оценивает ответы, диагностирует сбои и проверяет предложенное изменение
 на той же выборке. FastAPI, хранение в БД и запуск сервера описаны в разделе
 [«Инфраструктура API»](#инфраструктура-api).
@@ -8,10 +8,27 @@
 ## Фактическое дерево репозитория
 
 ```text
-project/
+180_project/
 ├── app/
 │   ├── __init__.py
 │   ├── __main__.py
+│   ├── api/
+│   │   ├── __init__.py
+│   │   ├── router.py
+│   │   ├── validation.py
+│   │   ├── dependencies/       # auth, pagination, providers, services
+│   │   └── endpoints/
+│   │       ├── auth/
+│   │       ├── experiments/
+│   │       ├── inference/
+│   │       ├── models/
+│   │       └── system/
+│   ├── db/
+│   │   ├── __init__.py
+│   │   ├── models.py
+│   │   ├── session.py
+│   │   ├── seed.py
+│   │   └── repositories/       # users, experiments, forward
 │   ├── common/
 │   │   ├── __init__.py
 │   │   ├── enums.py
@@ -23,6 +40,19 @@ project/
 │   └── modules/
 │       ├── __init__.py
 │       ├── optimization_pipeline.py
+│       ├── auth/
+│       │   └── service.py
+│       ├── experiments/
+│       │   ├── artifacts.py
+│       │   ├── comparison.py
+│       │   ├── config.py
+│       │   ├── entities.py
+│       │   ├── executor.py
+│       │   ├── results.py
+│       │   └── service.py
+│       ├── inference/
+│       │   ├── entities.py
+│       │   └── service.py
 │       ├── orchestrator/
 │       │   ├── __init__.py
 │       │   ├── batching.py
@@ -81,11 +111,36 @@ project/
 │           ├── source_generator.py
 │           ├── source_patch.py
 │           └── storage.py
-├── tests/
-├── examples/
+├── migrations/
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/
+│       ├── 0001_initial_schema.py
+│       └── 0002_experiment_checkpoints.py
+├── docker/
+│   ├── entrypoint.sh
+│   ├── test_db.sh
+│   └── verify.sh
+├── tests/                       # тесты модулей и pipeline
+│   ├── api/
+│   ├── db/
+│   └── fixtures/
+├── examples/                    # CLI, демо и примеры входов
+│   ├── check_infra.py
+│   ├── container_pipeline.py
+│   ├── run_pipeline.py
+│   └── ...
 ├── data/
+│   ├── evaluation_dataset.jsonl
+│   └── optimization_config_example.json
 ├── docs/
-├── outputs/
+├── outputs/                     # сохранённые примеры
+├── run_server.py
+├── alembic.ini
+├── Dockerfile
+├── compose.yaml
+├── .dockerignore
+├── .env.example
 ├── .gitignore
 ├── .python-version
 ├── pyproject.toml
@@ -100,14 +155,22 @@ project/
 
 ```shell
 uv sync --locked
-uv run --locked python -m unittest discover -s tests
+uv run --locked python -m pytest -q
 ```
+
+`tests/api/` проверяет HTTP-контракты. Для `tests/db/` предусмотрена отдельная
+тестовая PostgreSQL и команда `sh docker/test_db.sh`. В `tests/fixtures/`
+хранятся контрольные случаи Diagnostics. `data/evaluation_dataset.jsonl` —
+пример входа Runner. Для API нужен отдельный [срез 2Wiki](RUN_EXPERIMENT.md).
 
 ## Реализованный pipeline
 
 Каноническая точка входа — `app.modules.optimization_pipeline.run_pipeline()`.
 Она принимает готовый `LLMService`, конфигурацию эксперимента, рабочую папку и
-необязательный путь к сохранённому baseline.
+необязательные `reuse_baseline` и `on_checkpoint`. Для прямого вызова передать
+`config` явно, например через `ExperimentConfig.from_json` с путём
+`data/optimization_config_example.json` и корнем проекта. Без `config` функция
+ищет `data/optimization_config.json`, которого нет в репозитории.
 
 ```python
 from app.common.llm import LLMService
@@ -135,8 +198,8 @@ from app.modules.orchestrator import ExperimentConfig, Orchestrator
 
 ### Направление зависимостей
 
-В диаграмме стрелка означает импорт. Для `common` перечислены используемые
-части пакета.
+В диаграмме стрелка означает импорт между модулями pipeline.
+Для `common` перечислены используемые части пакета.
 
 ```mermaid
 flowchart LR
@@ -163,18 +226,23 @@ flowchart LR
 
 ### CLI и артефакты
 
-- `uv run --locked python -m app` запускает CLI Runner.
-- `uv run --locked python -m examples.run_pipeline` запускает эксперимент с ZIP
+- `uv run --locked python -m app --help` показывает параметры CLI Runner.
+- `uv run --locked python -m examples.run_pipeline --help` показывает варианты запуска с ZIP
   2Wiki или с сохранённым baseline. Последовательный и параллельный режимы,
   параметры модели и команды запуска описаны в [README](../README.md#пробный-запуск-оптимизации-skim).
-- `uv run --locked python -m app.modules.optimizer` запускает Optimizer
-  по готовому диагнозу и снимку исходников. Параметры приведены в
+- `uv run --locked python -m app.modules.optimizer --help` показывает параметры
+  Optimizer для готового диагноза и снимка исходников. Пример приведён в
   [контракте L1](prompt_optimizer_interface.md#cli).
 
-Пример pipeline пишет каждый запуск в `runs/pilot_*/experiment`.
+Локальный `examples.run_pipeline` пишет каждый запуск в `runs/pilot_*/experiment`.
+В Docker команда `pipeline` вызывает `examples.container_pipeline` и создаёт
+отдельный каталог в томе `experiments`. Оба CLI задают одну попытку
+оптимизации без записи в БД. [Режимы работы](../README.md#режимы-работы).
 Прямой вызов `run_pipeline()` использует переданный `work_dir` или корневой
-`outputs/`. В рабочей папке сохраняются `experiment.json`, снимки входов
-в `inputs/`, данные baseline и итераций. В режиме батчей результаты сначала
+`outputs/`. При переданном `work_dir` экспорт идёт в его `final_agent/`,
+иначе путь задаёт `config.final_agent_dir`. В рабочей папке сохраняются
+`experiment.json`, снимки входов в `inputs/`, данные baseline и итераций.
+В режиме батчей результаты сначала
 пишутся в каталоги `batches/`, а затем на уровне версии публикуются общие
 отчёты и `evaluator/progress.json`.
 
@@ -188,24 +256,18 @@ Git игнорирует новые результаты в `runs/`, `outputs/` 
 
 ## Инфраструктура API
 
-```text
-app/
-├── api/
-│   ├── endpoints/     # auth, experiments, inference, models, system
-│   ├── dependencies/  # провайдеры и прикладные сервисы
-│   └── router.py
-├── db/
-│   ├── models.py      # ORM-модели PostgreSQL
-│   ├── session.py     # engine и настройка подключения
-│   ├── seed.py        # начальный пользователь
-│   └── repositories/  # users, experiments, forward
-└── modules/
-    ├── auth/
-    ├── experiments/
-    └── inference/
-migrations/            # миграции Alembic
-run_server.py           # точка входа ASGI
-```
+| Компонент | Назначение |
+|---|---|
+| `Dockerfile`, `.dockerignore` | Образ приложения и отдельная среда Skim. В сборку входит пример JSON-конфигурации. Корпус и `.env` исключены. |
+| `compose.yaml`, `.env.example` | Сервисы `db` и `app`, шаблон переменных, проверки готовности, каталог данных и тома `pgdata`, `experiments`, `indexes`. |
+| `docker/entrypoint.sh` | Выбор `check`, `pipeline`, `api-check` или `api`. В последнем режиме запускает миграции, seed и Uvicorn. |
+| `docker/verify.sh`, `docker/test_db.sh` | Проверки инфраструктуры с `examples.check_infra` и HTTP, отдельный запуск тестов миграций и репозиториев. |
+| `alembic.ini`, `migrations/` | Настройка Alembic, начальная схема (`0001`), этапы эксперимента, статус и счётчики оценки версий (`0002`). |
+| `app/api/` | Сборка маршрутов, зависимости авторизации, пагинации и сервисов. `validation.py` исключает входные значения из ответов валидации. |
+| `app/db/` | `models.py` описывает ORM, `session.py` настраивает подключение, `seed.py` создаёт начального пользователя. Репозитории работают с PostgreSQL через SQLAlchemy и psycopg. |
+| `app/modules/auth/` | Хеширование и проверка пароля, выдача JWT, определение активного пользователя. |
+| `app/modules/experiments/` | Параметры окружения (`config.py`), контракты (`entities.py`), допуск задач (`executor.py`), запуск (`service.py`), проекция состояния и чтение метрик (`results.py`), работа с файлами и ZIP (`artifacts.py`), сравнение версий (`comparison.py`). |
+| `app/modules/inference/` | Запуск выбранной версии на одном вопросе через Runner, запись вызова, история и статистика. |
 
 `run_server.py` создаёт FastAPI-приложение. В lifespan создаются engine,
 фабрика коротких сессий SQLAlchemy и репозиторий экспериментов. После
@@ -215,3 +277,18 @@ run_server.py           # точка входа ASGI
 протоколы репозиториев остаются в соответствующих модулях, Pydantic-схемы —
 в `app/api/endpoints/<module>/schemas.py`. Подробности в
 [контракте API](API_INTEGRATION.md).
+
+### Путь запроса от API до результатов
+
+1. `POST /experiments` передаёт параметры и ID владельца в `ExperimentService`.
+   Сервис проверяет данные и профиль, резервирует слот и создаёт в PostgreSQL
+   запись `pending` с отдельным `work_dir`. После постановки задачи API возвращает ID.
+2. Фоновый поток переводит эксперимент в `running` и вызывает `run_pipeline`.
+   Оркестратор пишет снимки входов, версии и отчёты под `ARTIFACT_ROOT/<work_dir>/`.
+   При сохранении состояния callback `on_checkpoint` передаёт этап и сводки
+   в репозиторий. Модули pipeline не открывают сессии БД.
+3. После экспорта `complete` связывает итог с ID принятой версии в БД.
+   При сбое сервис пытается записать `failed`. Чтение метрик, сравнение
+   и скачивание используют метаданные владельца и файлы эксперимента.
+4. `POST /forward` использует тот же слот, код выбранной версии, сохранённый
+   корпус и индекс. Ответ или код ошибки вызова сохраняется в `forward_history`.

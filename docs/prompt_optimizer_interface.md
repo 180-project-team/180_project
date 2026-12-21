@@ -9,7 +9,7 @@
 ```python
 from app.modules.optimizer import PromptOptimizer
 
-# Оркестратор создал и запустил общий app.common.llm.LLMService.
+# Оркестратор получил запущенный app.common.llm.LLMService от вызывающей стороны.
 optimizer = PromptOptimizer(llm_service)
 result = optimizer.optimize(
     diagnosis_path="runs/v1/diagnostics/diagnoses.jsonl",

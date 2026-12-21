@@ -9,7 +9,7 @@ Diagnostics. Результат содержит точный patch для ис�
 ```python
 from app.modules.optimizer import PromptOptimizer
 
-# llm_service — общий запущенный LLMService, которым владеет оркестратор.
+# llm_service — общий запущенный LLMService, переданный оркестратору.
 optimizer = PromptOptimizer(llm_service)
 result = optimizer.optimize(diagnosis_path, output_dir, agent_code)
 ```
