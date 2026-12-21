@@ -1,9 +1,13 @@
 """Dependencies for deployment metadata, database health and authentication."""
 
 import os
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import Depends, Request
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.modules.auth.service import AuthService, UserStore
 from app.modules.experiments.config import load_question_count
@@ -16,9 +20,22 @@ def get_available_questions(request: Request) -> int | None:
     return load_question_count(data_root) if data_root is not None else None
 
 
-def check_database_health() -> bool:
-    """Report unavailability until a bounded database probe is connected."""
-    return False
+def get_session_factory(request: Request) -> sessionmaker[Session] | None:
+    return cast(
+        sessionmaker[Session] | None,
+        getattr(request.app.state, "session_factory", None),
+    )
+
+
+def check_database_health(request: Request) -> bool:
+    engine: Engine | None = getattr(request.app.state, "db_engine", None)
+    if engine is None:
+        return False
+    try:
+        with engine.connect() as connection:
+            return connection.execute(text("SELECT 1")).scalar_one() == 1
+    except SQLAlchemyError:
+        return False
 
 
 def get_jwt_secret() -> str | None:
