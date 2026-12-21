@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "LLM agent optimization tools"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1,<2",
     "datasets",
     "fastapi==0.168.1",
     "openai",
