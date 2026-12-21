@@ -61,6 +61,8 @@ class Experiment(Base):
     status: Mapped[ExperimentStatus] = mapped_column(String(16), default="pending")
     work_dir: Mapped[str] = mapped_column(Text, unique=True)
     run_id: Mapped[str | None] = mapped_column(Text)
+    current_stage: Mapped[str | None] = mapped_column(Text)
+    current_iteration: Mapped[int] = mapped_column(Integer, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -87,6 +89,10 @@ class AgentVersion(Base):
             "status IN ('baseline', 'accepted', 'rejected')",
             name="ck_agent_versions_status",
         ),
+        CheckConstraint(
+            "evaluation_status IN ('running', 'completed', 'failed')",
+            name="ck_agent_versions_evaluation_status",
+        ),
         UniqueConstraint("experiment_id", "id", name="uq_agent_versions_experiment_id"),
         UniqueConstraint(
             "experiment_id", "version_key", name="uq_agent_versions_experiment_key"
@@ -105,7 +111,13 @@ class AgentVersion(Base):
     parent_version_id: Mapped[UUID | None] = mapped_column(Uuid)
     version_key: Mapped[str] = mapped_column(Text)
     iteration: Mapped[int] = mapped_column(Integer)
-    status: Mapped[VersionStatus] = mapped_column(String(16))
+    status: Mapped[VersionStatus | None] = mapped_column(String(16))
+    evaluation_status: Mapped[str] = mapped_column(
+        String(16), server_default="completed"
+    )
+    evaluated_questions: Mapped[int] = mapped_column(Integer, server_default="0")
+    successful_questions: Mapped[int] = mapped_column(Integer, server_default="0")
+    failed_questions: Mapped[int] = mapped_column(Integer, server_default="0")
     agent_path: Mapped[str] = mapped_column(Text)
     runner_results_path: Mapped[str | None] = mapped_column(Text)
     evaluation_results_path: Mapped[str | None] = mapped_column(Text)

@@ -25,22 +25,25 @@ logger = logging.getLogger(__name__)
 async def lifespan(
     application: FastAPI,
     *,
-    experiment_store_factory: Callable[[], ExperimentStore | None],
+    experiment_store_factory: Callable[[], ExperimentStore | None] | None,
 ) -> AsyncIterator[None]:
     if os.environ.get("APP_MODE") == "api" and get_jwt_secret() is None:
         raise RuntimeError("JWT_SECRET is required in API mode")
     engine = create_database_engine()
     application.state.db_engine = engine
-    application.state.session_factory = (
-        sessionmaker(bind=engine) if engine is not None else None
-    )
+    sessions = sessionmaker(bind=engine) if engine is not None else None
+    application.state.session_factory = sessions
     application.state.data_root = get_data_root()
     application.state.experiment_store = None
     application.state.experiment_executor = None
     executor = None
     try:
         try:
-            store = await run_in_threadpool(experiment_store_factory)
+            store = (
+                await run_in_threadpool(create_experiment_store, sessions)
+                if experiment_store_factory is None
+                else await run_in_threadpool(experiment_store_factory)
+            )
             application.state.experiment_store = store
             if store is not None:
                 await run_in_threadpool(store.fail_interrupted)
@@ -63,9 +66,7 @@ async def lifespan(
 
 def create_app(
     *,
-    experiment_store_factory: Callable[
-        [], ExperimentStore | None
-    ] = create_experiment_store,
+    experiment_store_factory: Callable[[], ExperimentStore | None] | None = None,
 ) -> FastAPI:
     application = FastAPI(
         title=SERVICE_NAME,

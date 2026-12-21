@@ -126,6 +126,7 @@ class BaselineState:
     runner_results_path: Path | None = None
     evaluation_results_path: Path | None = None
     evaluation_summary_path: Path | None = None
+    partial_evaluation_summary_path: Path | None = None
     target_metric_value: float | None = None
 
 
@@ -144,6 +145,7 @@ class IterationState:
     runner_results_path: Path | None = None
     evaluation_results_path: Path | None = None
     evaluation_summary_path: Path | None = None
+    partial_evaluation_summary_path: Path | None = None
     target_metric_value: float | None = None
     comparison: Comparison | None = None
     improvement: float | None = None

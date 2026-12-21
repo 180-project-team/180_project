@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 ExperimentStatus = Literal["pending", "running", "completed", "failed"]
 VersionStatus = Literal["baseline", "accepted", "rejected"]
+EvaluationStatus = Literal["running", "completed", "failed"]
 StoppingMode = Literal["max_iterations", "auto"]
 MIN_ITERATIONS = 1
 MAX_ITERATIONS = 5
@@ -60,6 +61,8 @@ class ExperimentRecord:
     final_version_id: str | None = None
     stop_reason: str | None = None
     error: str | None = None
+    current_stage: str | None = None
+    current_iteration: int = 0
 
 
 @dataclass(frozen=True)
@@ -73,7 +76,7 @@ class VersionResult:
     key: str
     parent_key: str | None
     iteration: int
-    status: VersionStatus
+    status: VersionStatus | None
     agent_path: str
     runner_results_path: str | None
     evaluation_results_path: str | None
@@ -116,6 +119,11 @@ class StoredVersion:
     version_id: str
     parent_version_id: str | None
     result: VersionResult
+    evaluation_status: EvaluationStatus = "completed"
+    expected_questions: int | None = None
+    evaluated_questions: int = 0
+    successful_questions: int = 0
+    failed_questions: int = 0
 
 
 @dataclass(frozen=True)
@@ -190,3 +198,41 @@ class ExperimentStore(Protocol):
     ) -> StoredExperiment | None:
         """Find the owned experiment containing the physical version and return its snapshot."""
         ...
+
+
+@dataclass(frozen=True)
+class VersionCheckpoint:
+    key: str
+    parent_key: str | None
+    iteration: int
+    status: VersionStatus | None
+    agent_path: str
+    runner_results_path: str | None
+    evaluation_results_path: str | None
+    evaluation_summary_path: str | None
+    patch_path: str | None
+    metrics: dict[str, MetricSummary]
+    target_metric_value: float | None
+    improvement: float | None
+    evaluation_status: EvaluationStatus
+    evaluated_questions: int
+    successful_questions: int
+    failed_questions: int
+
+
+@dataclass(frozen=True)
+class ExperimentCheckpoint:
+    run_id: str
+    current_stage: str
+    current_iteration: int
+    iterations_count: int
+    report_path: str
+    versions: tuple[VersionCheckpoint, ...]
+    skim_profile: SkimProfile
+
+
+@runtime_checkable
+class CheckpointStore(Protocol):
+    def save_checkpoint(
+        self, owner_id: str, experiment_id: str, checkpoint: ExperimentCheckpoint
+    ) -> None: ...

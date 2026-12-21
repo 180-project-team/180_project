@@ -9,6 +9,7 @@ from app.common.metrics import METRIC_NAMES
 from app.modules.experiments.entities import (
     MAX_ITERATIONS,
     MIN_ITERATIONS,
+    EvaluationStatus,
     ExperimentStatus,
     StoppingMode,
     VersionStatus,
@@ -84,6 +85,8 @@ class ExperimentSummary(BaseModel):
     final_version_id: str | None
     stop_reason: str | None
     error: str | None
+    current_stage: str | None = None
+    current_iteration: int = 0
 
 
 class ExperimentPage(BaseModel):
@@ -104,7 +107,10 @@ class VersionMetrics(BaseModel):
     version_id: str
     parent_version_id: str | None
     iteration: int
-    status: VersionStatus
+    status: VersionStatus | None
+    evaluation_status: EvaluationStatus
+    expected_questions: int | None = None
+    evaluated_questions: int
     total_questions: int
     successful_questions: int
     failed_questions: int
@@ -119,6 +125,9 @@ class VersionMetrics(BaseModel):
             parent_version_id=version.parent_version_id,
             iteration=version.result.iteration,
             status=version.result.status,
+            evaluation_status=version.evaluation_status,
+            expected_questions=version.expected_questions,
+            evaluated_questions=summary.total_questions,
             total_questions=summary.total_questions,
             successful_questions=summary.successful_questions,
             failed_questions=summary.failed_questions,

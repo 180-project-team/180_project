@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.common.metrics import METRIC_NAMES
 from app.modules.experiments.artifacts import (
+    EvaluationSummary,
     VersionEvaluation,
     read_artifact_object,
     read_evaluation_summary,
@@ -15,11 +17,17 @@ from app.modules.experiments.artifacts import (
 )
 from app.modules.experiments.entities import (
     ArtifactIntegrityError,
+    EvaluationStatus,
+    ExperimentCheckpoint,
     ExperimentNotFound,
     ExperimentRecord,
     ExperimentResult,
+    MetricSummary,
     ResultNotPublished,
+    SkimProfile,
     StoredExperiment,
+    StoredVersion,
+    VersionCheckpoint,
     VersionResult,
     VersionStatus,
 )
@@ -44,6 +52,75 @@ def _artifact(
     if not (resolved.is_dir() if directory else resolved.is_file()):
         raise ValueError("Pipeline artifact has an unexpected file type")
     return resolved.relative_to(artifact_root).as_posix()
+
+
+def project_checkpoint(
+    state: ExperimentState, work_dir: Path, artifact_root: Path, skim_profile: SkimProfile,
+) -> ExperimentCheckpoint:
+    from app.modules.orchestrator.entities import IterationState
+
+    work_dir = work_dir.resolve(strict=True)
+    versions: dict[Path, VersionCheckpoint] = {}
+
+    def optional(path: Path | None) -> str | None:
+        return _artifact(path, work_dir, artifact_root) if path is not None else None
+
+    def add(version: BaselineState | IterationState, key: str, iteration: int) -> None:
+        if version.agent_path is None:
+            return
+        candidate = isinstance(version, IterationState)
+        parent_key = (
+            versions[version.parent_agent_path.resolve()].key if candidate else None
+        )
+        status: VersionStatus | None = "baseline"
+        if candidate:
+            status = None if version.accepted is None else (
+                "accepted" if version.accepted else "rejected"
+            )
+        full = version.evaluation_summary_path
+        partial = version.partial_evaluation_summary_path
+        summary_path = full or partial
+        evaluation_status: EvaluationStatus = (
+            "completed" if full is not None else "failed" if partial is not None else "running"
+        )
+        summary = (
+            read_evaluation_summary(summary_path) if summary_path is not None
+            else EvaluationSummary(0, 0, 0, {})
+        )
+        versions[version.agent_path.resolve()] = VersionCheckpoint(
+            key=key,
+            parent_key=parent_key,
+            iteration=iteration,
+            status=status,
+            agent_path=_artifact(version.agent_path, work_dir, artifact_root, directory=True),
+            runner_results_path=optional(version.runner_results_path),
+            evaluation_results_path=optional(version.evaluation_results_path),
+            evaluation_summary_path=optional(summary_path),
+            patch_path=optional(version.patch_path) if candidate else None,
+            metrics=summary.metrics,
+            target_metric_value=(
+                summary.metrics[state.config.target_metric].mean if summary.metrics else None
+            ),
+            improvement=version.improvement if candidate else None,
+            evaluation_status=evaluation_status,
+            evaluated_questions=summary.total_questions,
+            successful_questions=summary.successful_questions,
+            failed_questions=summary.failed_questions,
+        )
+
+    if state.baseline is not None:
+        add(state.baseline, "baseline", 0)
+    for version in state.iterations:
+        add(version, f"iteration_{version.iteration:03d}", version.iteration)
+    return ExperimentCheckpoint(
+        run_id=state.run_id,
+        current_stage=state.current_stage,
+        current_iteration=state.iteration,
+        iterations_count=sum(version.status == "completed" for version in state.iterations),
+        report_path=_artifact(work_dir / "experiment.json", work_dir, artifact_root),
+        versions=tuple(versions.values()),
+        skim_profile=skim_profile,
+    )
 
 
 def project_result(
@@ -221,13 +298,15 @@ def read_metrics(
         )
         if requested is None:
             raise ExperimentNotFound
-        if requested.result.evaluation_summary_path is None:
+        if (requested.result.evaluation_summary_path is None
+                and requested.evaluation_status == "completed"):
             raise ResultNotPublished
 
     published = [
         item
         for item in experiment.versions
         if item.result.evaluation_summary_path is not None
+        or item.evaluation_status != "completed"
     ]
     if not published:
         raise ResultNotPublished
@@ -252,6 +331,8 @@ def read_metrics(
         )
         for item in selected
         if item.result.iteration != 0
+        and item.result.status is not None
+        and item.evaluation_status == "completed"
     }
     if version_id is None and version_status is None:
         for number, row in report.items():
@@ -279,11 +360,23 @@ def read_metrics(
                 improvement=None,
             )
 
+    def evaluation(item: StoredVersion) -> VersionEvaluation:
+        if item.evaluation_status == "completed" and item.result.evaluation_summary_path is not None:
+            return read_version_evaluation(root, experiment.work_dir, item)
+        return VersionEvaluation(
+            item,
+            EvaluationSummary(
+                item.evaluated_questions,
+                item.successful_questions,
+                item.failed_questions,
+                {name: item.result.metrics.get(name, MetricSummary(None, 0)) for name in METRIC_NAMES},
+            ),
+        )
+
     return PublishedMetrics(
         experiment=experiment.record,
         versions=tuple(
-            read_version_evaluation(root, experiment.work_dir, item)
-            for item in selected
+            evaluation(item) for item in selected
         ),
         iterations=tuple(iterations[number] for number in sorted(iterations)),
     )

@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.db.repositories.experiments import SQLAlchemyExperimentStore
 from app.db.repositories.users import SQLAlchemyUserStore
 from app.modules.auth.service import AuthService, UserStore
 from app.modules.experiments.config import load_question_count
@@ -50,9 +51,10 @@ def get_user_store(
     return SQLAlchemyUserStore(sessions) if sessions is not None else None
 
 
-def create_experiment_store() -> ExperimentStore | None:
-    """Create the application-scoped adapter once the PostgreSQL adapter is integrated."""
-    return None
+def create_experiment_store(
+    sessions: sessionmaker[Session] | None,
+) -> ExperimentStore | None:
+    return SQLAlchemyExperimentStore(sessions) if sessions is not None else None
 
 
 def get_experiment_store(request: Request) -> ExperimentStore | None:

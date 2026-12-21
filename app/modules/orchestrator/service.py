@@ -14,8 +14,9 @@ from threading import Lock
 from typing import Any, ParamSpec, TypeVar
 
 from app.modules.diagnostics import DiagnosisBatchResult, diagnose_run
-from app.modules.diagnostics.artifacts import write_diagnosis_result
+from app.modules.diagnostics.artifacts import index_artifact_rows, write_diagnosis_result
 from app.modules.evaluator import Evaluator, compare_evaluations
+from app.modules.evaluator.report import build_summary
 from app.common.llm import LLMService
 from app.modules.orchestrator.batching import BatchResult, merge_batch_results, run_batches, split_batches
 from app.modules.orchestrator.entities import (
@@ -72,8 +73,10 @@ class Orchestrator:
         llm_service: LLMService,
         project_root: str | Path,
         work_dir: str | Path | None = None,
+        on_checkpoint: Callable[[ExperimentState], None] | None = None,
     ) -> None:
         self.llm_service = llm_service
+        self._on_checkpoint = on_checkpoint
         self.project_root = Path(project_root).resolve()
         self.outputs_dir = self.project_root / "outputs"
         if work_dir is not None:
@@ -250,26 +253,64 @@ class Orchestrator:
         with _timed(f"Версия {directory.name}"):
             if self.config.batch_size is None or source is not None:
                 self._evaluate_sequentially(version, agent_path, source)
+                if self._on_checkpoint is not None:
+                    self._save_state()
                 return None
 
             self.state.current_stage = "baseline_batches" if baseline else "candidate_batches"
             self._save_state()
-            results = self._run_batches(
-                agent_path=agent_path, output_dir=directory, with_diagnostics=baseline,
-            )
-            logger.info("%s: суммарное время батчей %.3f с", directory.name,
-                        sum(result.elapsed_seconds for result in results))
-            with _timed(f"Агрегация {directory.name}"):
-                merged = merge_batch_results(
-                    results, batches=self._batches, output_dir=directory,
-                    model=self.llm_service.model, base_url=self.llm_service.base_url,
-                    run_id=self.state.run_id, version_id=directory.name, with_diagnostics=baseline,
+            try:
+                results = self._run_batches(
+                    agent_path=agent_path, output_dir=directory, with_diagnostics=baseline,
                 )
+                logger.info("%s: суммарное время батчей %.3f с", directory.name,
+                            sum(result.elapsed_seconds for result in results))
+                with _timed(f"Агрегация {directory.name}"):
+                    merged = merge_batch_results(
+                        results, batches=self._batches, output_dir=directory,
+                        model=self.llm_service.model, base_url=self.llm_service.base_url,
+                        run_id=self.state.run_id, version_id=directory.name, with_diagnostics=baseline,
+                    )
+            except Exception:
+                if self._on_checkpoint is not None:
+                    self._save_partial_evaluation(version, directory)
+                    self._save_state()
+                raise
             version.runner_results_path = merged.runner_results_path
             version.evaluation_results_path = merged.evaluation_results_path
             version.evaluation_summary_path = merged.evaluation_summary_path
             version.target_metric_value = self._read_target_metric(merged.evaluation_summary_path)
+            if self._on_checkpoint is not None:
+                self._save_state()
             return merged.diagnosis_result
+
+    def _save_partial_evaluation(
+        self, version: BaselineState | IterationState, directory: Path,
+    ) -> None:
+        rows = []
+        for number, questions in enumerate(self._batches, start=1):
+            evaluator_dir = directory / "batches" / f"batch_{number:03d}" / "evaluator"
+            if not (evaluator_dir / "summary.json").is_file():
+                continue
+            try:
+                batch = index_artifact_rows(evaluator_dir / "results.jsonl", runner=False)
+                if set(batch) != {str(row["id"]).strip() for row in questions}:
+                    continue
+                # Validate every row of the completed batch before aggregation.
+                summary = build_summary(list(batch.values()))
+                json.dumps(summary, allow_nan=False)
+            except (OSError, ValueError, TypeError):
+                logger.warning("Skipping incomplete evaluation batch %s", number)
+                continue
+            rows.extend(batch.values())
+        if not rows:
+            return
+        path = directory / "batches" / "partial_summary.json"
+        path.write_text(
+            json.dumps(build_summary(rows), ensure_ascii=False, allow_nan=False),
+            encoding="utf-8",
+        )
+        version.partial_evaluation_summary_path = path
 
     def _evaluate_sequentially(
         self, version: BaselineState | IterationState, agent_path: Path, source: Path | None,
@@ -690,6 +731,8 @@ class Orchestrator:
             self.experiment_path,
             self.project_root,
         )
+        if self._on_checkpoint is not None and self.state.status == "running":
+            self._on_checkpoint(self.state)
 
     @staticmethod
     def _require_path(path: Path | None) -> Path:

@@ -3,6 +3,7 @@
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.common.llm import LLMService
@@ -16,6 +17,7 @@ from app.modules.experiments.config import (
 )
 from app.modules.experiments.entities import (
     ArtifactIntegrityError,
+    CheckpointStore,
     ExperimentNotFound,
     ExperimentParameters,
     ExperimentRecord,
@@ -31,9 +33,13 @@ from app.modules.experiments.entities import (
 from app.modules.experiments.executor import ExperimentExecutor
 from app.modules.experiments.results import (
     PublishedMetrics,
+    project_checkpoint,
     project_result,
     read_metrics,
 )
+
+if TYPE_CHECKING:
+    from app.modules.orchestrator.entities import ExperimentState
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +72,21 @@ def _run_experiment(
             api_key=runtime.api_key,
             request_timeout=runtime.request_timeout,
         ) as llm_service:
-            state = run_pipeline(llm_service, config=runtime.config, work_dir=work_dir)
+            if isinstance(store, CheckpointStore):
+                checkpoint_store = store
+
+                def checkpoint(state: "ExperimentState") -> None:
+                    checkpoint_store.save_checkpoint(
+                        owner_id, experiment_id,
+                        project_checkpoint(state, work_dir, runtime.artifact_root, runtime.skim_profile()),
+                    )
+
+                state = run_pipeline(
+                    llm_service, config=runtime.config, work_dir=work_dir,
+                    on_checkpoint=checkpoint,
+                )
+            else:
+                state = run_pipeline(llm_service, config=runtime.config, work_dir=work_dir)
 
         reason = "result_persistence_failed"
         result = replace(
@@ -210,6 +230,8 @@ class ExperimentService:
         if experiment is not None and experiment.owner_id == owner_id:
             for version in experiment.versions:
                 if version.version_id == version_id:
+                    if version.evaluation_status != "completed" or version.result.status is None:
+                        raise ResultNotPublished
                     return experiment, version
         raise ExperimentNotFound
 
