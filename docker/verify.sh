@@ -41,20 +41,37 @@ echo 'OK: database, index and Runner output survived container recreation.'
 
 compose run --rm -T --no-deps app pipeline --help >/dev/null
 JWT_SECRET=$(openssl rand -hex 32)
-export JWT_SECRET APP_MODE=api-check APP_PORT=0
+DEMO_USERNAME=demo-verify
+DEMO_PASSWORD=$(openssl rand -hex 24)
+export JWT_SECRET DEMO_USERNAME DEMO_PASSWORD
+export APP_MODE=api APP_PORT=0 SEED_MODULE=app.db.seed
 compose up -d --wait --wait-timeout 90 app
 compose exec -T app python - <<'PY'
 import json
+import os
 from http.client import HTTPConnection
+from urllib.parse import urlencode
 
 server = HTTPConnection("127.0.0.1", 8000, timeout=5)
 
 
-def get(path, expected=200):
-    server.request("GET", path)
+def request(method, path, expected=200, body=None, headers=None):
+    server.request(method, path, body=body, headers=headers or {})
     response = server.getresponse()
-    assert response.status == expected, (path, response.status)
+    assert response.status == expected, (method, path, response.status)
     return response.read()
+
+
+def get(path, expected=200, headers=None):
+    return request("GET", path, expected, headers=headers)
+
+
+def login(username, password):
+    token = json.loads(request(
+        "POST", "/auth/token", body=urlencode({"username": username, "password": password}),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    ))["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
 assert b"SwaggerUIBundle" in get("/docs")
@@ -76,5 +93,51 @@ get("/experiments", 401)
 assert json.loads(get("/health")) == {
     "status": "ok", "app": "ok", "database": "ok",
 }
-print("OK: pipeline CLI, Swagger, 13 operations, authentication required, /health 200 with PostgreSQL.")
+demo = login(os.environ["DEMO_USERNAME"], os.environ["DEMO_PASSWORD"])
+credentials = {"username": "registered-verify", "password": os.environ["DEMO_PASSWORD"]}
+body = json.dumps(credentials)
+headers = {"Content-Type": "application/json"}
+request("POST", "/auth/register", 201, body, headers)
+request("POST", "/auth/register", 409, body, headers)
+registered = login(**credentials)
+for auth in (demo, registered):
+    for path in ("/experiments", "/history"):
+        assert json.loads(get(path, headers=auth))["total"] == 0
+    assert json.loads(get("/stats", headers=auth))["count"] == 0
+    request("DELETE", "/history", 204, headers=auth)
+print("OK: registration, seed login, JWT protection and PostgreSQL-backed reads.")
+PY
+
+compose stop db
+compose exec -T app python - <<'PY'
+import json
+from http.client import HTTPConnection
+
+server = HTTPConnection("127.0.0.1", 8000, timeout=15)
+server.request("GET", "/health")
+response = server.getresponse()
+assert response.status == 503, response.status
+assert json.loads(response.read()) == {
+    "status": "unavailable", "app": "ok", "database": "unavailable",
+}
+print("OK: /health returns 503 with unavailable PostgreSQL.")
+PY
+
+compose down
+compose up -d --wait --wait-timeout 90 app
+compose exec -T app python - <<'PY'
+import json
+import os
+from http.client import HTTPConnection
+from urllib.parse import urlencode
+
+server = HTTPConnection("127.0.0.1", 8000, timeout=10)
+for username in (os.environ["DEMO_USERNAME"], "registered-verify"):
+    server.request("POST", "/auth/token", urlencode({
+        "username": username, "password": os.environ["DEMO_PASSWORD"],
+    }), {"Content-Type": "application/x-www-form-urlencoded"})
+    response = server.getresponse()
+    assert response.status == 200, response.status
+    assert json.loads(response.read())["access_token"]
+print("OK: users survived container recreation and migrations/seed can run again.")
 PY
