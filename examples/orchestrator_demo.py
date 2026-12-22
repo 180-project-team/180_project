@@ -1,16 +1,16 @@
-"""Small orchestration example (the production orchestrator is a separate task).
+"""Offline Runner lifecycle example with an echo agent.
 
-Run without a model: uv run python -m examples.orchestrator_demo
-With a real model, pass llm_config to ExampleOrchestrator, which constructs
-and owns a shared LLMService for its runner/evaluator/optimizer workflow.
+Run `uv run --locked python -m examples.orchestrator_demo` from the repository root.
+ExampleOrchestrator can also manage an optional LLMService.
+For the full optimization pipeline, use examples.run_pipeline.
 """
 
 from pathlib import Path
 import sys
 from typing import Any
 
-from app.llm import LLMService
-from app.runner import AgentRunner, SubprocessJSONLAdapter, load_questions
+from app.common.llm import LLMService
+from app.modules.runner import AgentRunner, SubprocessJSONLAdapter, load_questions
 
 
 class ExampleOrchestrator:

@@ -2,13 +2,31 @@
 
 import unittest
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     DiagnosisStatus, EvidenceRef, FailureType, QualityThresholds, SignalLevel,
     diagnose, diagnose_case, normalize_trace,
 )
 
 
 class SkimTrajectoryTests(unittest.TestCase):
+    def test_skim_keyword_policy_uses_the_search_alias(self):
+        step = {"action": "search", "args": {"query": "film"}, "observation": "Film listing"}
+        call, result = normalize_trace({"trajectory": [step]})
+        self.assertEqual(call.search_query, "film")
+        self.assertEqual(result.search_query, "film")
+
+    def test_sieve_search_query_is_retained_and_fetch_is_a_read(self):
+        query = "Barricade[title] AND 2012"
+        case = {"trajectory": [
+            {"action": "search_s", "args": {"query": query}, "observation": "Film listing"},
+            {"action": "fetch_s", "args": {"rank": 1, "section": "(intro)"}, "observation": "Film text"},
+        ]}
+        search, listing, fetch, text = normalize_trace(case)
+        self.assertEqual((search.search_query, listing.search_query), (query, query))
+        self.assertIsNone(fetch.search_query)
+        self.assertEqual(fetch.tool_call_id, text.tool_call_id)
+        self.assertNotEqual(fetch.tool_call_id, search.tool_call_id)
+
     def test_scored_row_retains_event_links_and_case_metrics(self):
         case = {
             "id": "2wiki-1", "question": "Who directed it?",

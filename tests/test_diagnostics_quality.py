@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from app.diagnostics import (
+from app.modules.diagnostics import (
     Confidence, DiagnosisStatus, EvidenceRef, FailureType, QualityThresholds,
     SignalLevel, SuggestedScope, diagnose, diagnose_case,
 )

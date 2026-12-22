@@ -7,8 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from app.prompt_optimizer.evaluation_report import EvaluationReport, load_evaluation_report
-from app.prompt_optimizer.policy import SelectionPolicy
+from app.modules.optimizer.evaluation_report import EvaluationReport, load_evaluation_report
+from app.modules.optimizer.policy import SelectionPolicy
 
 
 class EvaluationReportTests(unittest.TestCase):

@@ -23,4 +23,9 @@ venv/
 # Runner output
 output/
 runs/
+/data/2wiki/
 .DS_Store
+
+# Local experiment artifacts
+/outputs/
+/optimized_agent/

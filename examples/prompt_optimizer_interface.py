@@ -11,8 +11,8 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from app.diagnostics import diagnose
-from app.prompt_optimizer import PromptOptimizer
+from app.modules.diagnostics import diagnose
+from app.modules.optimizer import PromptOptimizer
 
 BEFORE = 'SYSTEM_PROMPT = "Answer {question}."'
 AFTER = 'SYSTEM_PROMPT = "Use the available evidence and return a clear final answer to {question}."'
